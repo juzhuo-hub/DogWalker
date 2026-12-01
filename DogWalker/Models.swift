@@ -21,6 +21,7 @@ nonisolated struct Coordinate: Codable, Hashable {
     var longitude: Double
 
     var clLocation: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
+    var clCoordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
 }
 
 /// Did the dog react, or almost react?
@@ -140,6 +141,29 @@ extension Array where Element == Coordinate {
             meters += self[i - 1].clLocation.distance(from: self[i].clLocation)
         }
         return meters / 1609.344
+    }
+
+    /// How close (in meters) the path comes to a point. Used to check if a route avoids a hotspot.
+    func closestDistance(to point: Coordinate) -> Double {
+        guard let first = first else { return .infinity }
+        // Over a few blocks the earth is flat enough: convert to meters on a flat grid.
+        let metersPerDegreeLat = 111_320.0
+        let metersPerDegreeLon = 111_320.0 * cos(point.latitude * .pi / 180)
+        func xy(_ c: Coordinate) -> (x: Double, y: Double) {
+            ((c.longitude - point.longitude) * metersPerDegreeLon, (c.latitude - point.latitude) * metersPerDegreeLat)
+        }
+        guard count > 1 else { let p = xy(first); return (p.x * p.x + p.y * p.y).squareRoot() }
+        var best = Double.infinity
+        for i in 1..<count {
+            let a = xy(self[i - 1]), b = xy(self[i])
+            let dx = b.x - a.x, dy = b.y - a.y
+            let lengthSquared = dx * dx + dy * dy
+            // How far along segment a→b the closest point is (0...1). The point itself is at (0, 0).
+            let t = lengthSquared == 0 ? 0 : Swift.max(0, Swift.min(1, -(a.x * dx + a.y * dy) / lengthSquared))
+            let cx = a.x + t * dx, cy = a.y + t * dy
+            best = Swift.min(best, (cx * cx + cy * cy).squareRoot())
+        }
+        return best
     }
 
     /// The point a given fraction (0 to 1) of the way along the path.

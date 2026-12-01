@@ -152,7 +152,8 @@ struct DWTabBar: View {
         }
         .padding(.top, 10)
         .padding(.bottom, 4)
-        .background(Color.dwCard)
+        // White continues under the iPhone's home indicator.
+        .background(Color.dwCard.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
             Divider()
         }

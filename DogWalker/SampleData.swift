@@ -5,14 +5,17 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  Realistic starter data for Luna in West Philadelphia (around Clark Park),
-//  matching the numbers in our Figma screenshots:
-//    - one walk a day from Tue Oct 6 to Tue Nov 10, 2026
+//  matching the numbers in our Figma screenshots. Dates are relative to today:
+//  the walks cover the 5 weeks that end YESTERDAY, whatever day the app is opened.
 //    - reactions per week: 9, 8, 7, 7, 4  (down 55%)
 //    - close calls per week: 1, 1, 2, 3, 4  (going up)
+//    - this week: 4 reactions, 5 calm walks; last week: 7 reactions
 //    - most reactions between 5 and 7 PM
 //    - triggers about 70% dogs, 20% bikes/cars, 10% kids
 //    - hotspots: Baltimore Ave & 43rd St (5 reactions),
 //                Pine St & 42nd St (3 reactions)
+//    - yesterday's walk is the one on the "Walk complete" screen (6:12 PM, 31 min)
+//  ("Week" = rolling 7 days ending today; see WalkStats.swift.)
 //  Coordinates are real street corners (looked up on OpenStreetMap).
 //
 
@@ -39,6 +42,8 @@ enum SampleData {
     static let parkEntrance     = Corner("Clark Park entrance", 39.9483, -75.2093)
     static let insideClarkPark  = Corner("Clark Park", 39.9475, -75.2101)
     static let clarkParkSouth   = Corner("Clark Park (south lawn)", 39.9466, -75.2118)
+    static let clarkParkWest    = Corner("Clark Park (west lawn)", 39.9467, -75.2124)
+    static let clarkParkMiddle  = Corner("Clark Park (center)", 39.9476, -75.2104)
     static let chesterAnd42nd   = Corner("S 42nd St & Chester Ave", 39.9482, -75.2073)
     static let baltimoreAnd42nd = Corner("S 42nd St & Baltimore Ave", 39.9497, -75.2074)
     static let pineAnd42nd      = Corner("Pine St & 42nd St", 39.9510, -75.2076)
@@ -46,6 +51,7 @@ enum SampleData {
     static let spruceAnd43rd    = Corner("S 43rd St & Spruce St", 39.9523, -75.2095)
     static let spruceAnd44th    = Corner("S 44th St & Spruce St", 39.9525, -75.2114)
     static let spruceAnd45th    = Corner("S 45th St & Spruce St", 39.9528, -75.2134)
+    static let spruceAnd47th    = Corner("S 47th St & Spruce St", 39.9533, -75.2167)
     static let baltimoreAnd46th = Corner("S 46th St & Baltimore Ave", 39.9486, -75.2151)
     static let baltimoreAnd47th = Corner("S 47th St & Baltimore Ave", 39.9485, -75.2171)
     static let baltimoreAnd48th = Corner("S 48th St & Baltimore Ave", 39.9483, -75.2192)
@@ -59,10 +65,19 @@ enum SampleData {
         let minutes: Int        // typical walk length
         let corners: [Corner]
         var path: [Coordinate] { corners.map(\.coordinate) }
+        var miles: Double { path.lengthInMiles }
     }
 
-    /// Main evening loop (about 1.4 mi). Passes both hotspots.
-    static let clarkParkLoop = RoutePlan(name: "Clark Park Loop", minutes: 31, corners: [
+    /// The calm route the app suggests on Home (about 1.4 mi).
+    /// Goes west and through Clark Park, staying well away from both hotspots.
+    static let clarkParkLoop = RoutePlan(name: "Clark Park Loop", minutes: 30, corners: [
+        baltimoreAnd45th, spruceAnd45th, spruceAnd47th, baltimoreAnd47th, baltimoreAnd46th,
+        baltimoreAnd45th, clarkParkWest, clarkParkMiddle, baltimoreAnd45th,
+    ])
+
+    /// Luna's old evening route (about 1.4 mi). It goes right past both hotspots,
+    /// which is where most of her reactions happened.
+    static let spruceHillLoop = RoutePlan(name: "Spruce Hill Loop", minutes: 31, corners: [
         baltimoreAnd45th, baltimoreAnd44th, baltimoreAnd43rd, parkEntrance, insideClarkPark,
         parkEntrance, chesterAnd42nd, baltimoreAnd42nd, pineAnd42nd, spruceAnd42nd,
         spruceAnd43rd, spruceAnd44th, spruceAnd45th, baltimoreAnd45th,
@@ -74,7 +89,7 @@ enum SampleData {
         insideClarkPark, clarkParkSouth, baltimoreAnd45th,
     ])
 
-    /// Weekend out-and-back along Baltimore Ave to Cedar Park (about 1 mi).
+    /// Out-and-back along Baltimore Ave to Cedar Park (about 1 mi).
     static let cedarParkWalk = RoutePlan(name: "Cedar Park Walk", minutes: 24, corners: [
         baltimoreAnd45th, baltimoreAnd46th, baltimoreAnd47th, baltimoreAnd48th, baltimoreAnd49th,
         cedarPark,
@@ -83,7 +98,7 @@ enum SampleData {
 
     // MARK: - The walk plan
 
-    /// Where a reaction happened: a named hotspot, or wherever Luna was on the route at that minute.
+    /// Where a reaction happened: a named corner, or wherever Luna was on the route at that minute.
     enum Spot {
         case alongRoute
         case corner(Corner)
@@ -97,7 +112,7 @@ enum SampleData {
     }
 
     struct PlannedWalk {
-        let day: Int             // 0 = Tue Oct 6, 35 = Tue Nov 10
+        let daysAgo: Int         // 1 = yesterday, 34 = about 5 weeks ago
         let hour: Int
         let minute: Int
         let route: RoutePlan
@@ -113,56 +128,56 @@ enum SampleData {
     }
 
     static let walks: [PlannedWalk] = {
-        let loop = clarkParkLoop, short = parkLoop, cedar = cedarParkWalk
+        let old = spruceHillLoop, calm = clarkParkLoop, short = parkLoop, cedar = cedarParkWalk
         let balt43 = Spot.corner(baltimoreAnd43rd)
         let pine42 = Spot.corner(pineAnd42nd)
         return [
-            // Week 1: Oct 6–13 (9 reactions, 1 close call)
-            PlannedWalk(day: 0, hour: 17, minute: 40, route: loop, events: [reacted(9, .dog), reacted(26, .dog)]),
-            PlannedWalk(day: 1, hour: 17, minute: 35, route: loop, events: [reacted(4, .dog, at: balt43)]),
-            PlannedWalk(day: 2, hour: 7, minute: 45, route: short, events: [reacted(10, .dog)]),
-            PlannedWalk(day: 3, hour: 17, minute: 45, route: loop, events: [reacted(12, .bikeCar), closeCall(25, .dog)]),
-            PlannedWalk(day: 4, hour: 10, minute: 30, route: cedar, events: [reacted(5, .kid), reacted(17, .dog)]),
-            PlannedWalk(day: 5, hour: 13, minute: 0, route: cedar, events: [reacted(8, .dog)]),
-            PlannedWalk(day: 6, hour: 19, minute: 30, route: short, events: [reacted(7, .dog)]),
-            PlannedWalk(day: 7, hour: 17, minute: 40, route: loop),
+            // 4 weeks ago: 34–28 days ago (9 reactions, 1 close call)
+            PlannedWalk(daysAgo: 34, hour: 7, minute: 45, route: short, events: [reacted(10, .dog)]),
+            PlannedWalk(daysAgo: 33, hour: 17, minute: 45, route: old, events: [reacted(12, .bikeCar), closeCall(25, .dog)]),
+            PlannedWalk(daysAgo: 32, hour: 10, minute: 30, route: cedar, events: [reacted(5, .kid), reacted(17, .dog)]),
+            PlannedWalk(daysAgo: 31, hour: 13, minute: 0, route: cedar, events: [reacted(8, .dog)]),
+            PlannedWalk(daysAgo: 30, hour: 19, minute: 30, route: short, events: [reacted(7, .dog)]),
+            PlannedWalk(daysAgo: 29, hour: 17, minute: 40, route: old, events: [reacted(4, .dog, at: balt43)]),
+            PlannedWalk(daysAgo: 28, hour: 17, minute: 40, route: old, events: [reacted(10, .dog), reacted(24, .dog)]),
 
-            // Week 2: Oct 14–20 (8 reactions, 1 close call)
-            PlannedWalk(day: 8, hour: 17, minute: 40, route: loop, events: [reacted(10, .dog), reacted(24, .dog)]),
-            PlannedWalk(day: 9, hour: 17, minute: 50, route: loop, events: [closeCall(14, .dog)]),
-            PlannedWalk(day: 10, hour: 17, minute: 40, route: loop, events: [reacted(5, .dog, at: balt43)]),
-            PlannedWalk(day: 11, hour: 10, minute: 15, route: cedar, events: [reacted(13, .dog)]),
-            PlannedWalk(day: 12, hour: 13, minute: 30, route: cedar, events: [reacted(4, .bikeCar), reacted(19, .dog)]),
-            PlannedWalk(day: 13, hour: 21, minute: 15, route: short, events: [reacted(12, .dog)]),
-            PlannedWalk(day: 14, hour: 17, minute: 40, route: loop, events: [reacted(16, .bikeCar)]),
+            // 3 weeks ago: 27–21 days ago (8 reactions, 1 close call)
+            PlannedWalk(daysAgo: 27, hour: 17, minute: 50, route: old, events: [reacted(9, .dog), closeCall(14, .dog)]),
+            PlannedWalk(daysAgo: 26, hour: 17, minute: 40, route: old, events: [reacted(5, .dog, at: balt43)]),
+            PlannedWalk(daysAgo: 25, hour: 10, minute: 15, route: cedar, events: [reacted(13, .dog)]),
+            PlannedWalk(daysAgo: 24, hour: 13, minute: 30, route: cedar, events: [reacted(4, .bikeCar), reacted(19, .dog)]),
+            PlannedWalk(daysAgo: 23, hour: 21, minute: 15, route: short, events: [reacted(12, .dog)]),
+            PlannedWalk(daysAgo: 22, hour: 17, minute: 40, route: old, events: [reacted(16, .bikeCar)]),
+            PlannedWalk(daysAgo: 21, hour: 17, minute: 40, route: old, events: [reacted(13, .dog)]),
 
-            // Week 3: Oct 21–27 (7 reactions, 2 close calls)
-            PlannedWalk(day: 15, hour: 17, minute: 40, route: loop, events: [reacted(13, .dog)]),
-            PlannedWalk(day: 16, hour: 19, minute: 45, route: short, events: [reacted(2, .kid)]),
-            PlannedWalk(day: 17, hour: 17, minute: 40, route: loop, events: [reacted(4, .dog, at: balt43), reacted(28, .dog)]),
-            PlannedWalk(day: 18, hour: 13, minute: 15, route: cedar, events: [reacted(9, .kid)]),
-            PlannedWalk(day: 19, hour: 17, minute: 30, route: loop, events: [closeCall(13, .bikeCar)]),
-            PlannedWalk(day: 20, hour: 17, minute: 40, route: loop, events: [closeCall(10, .dog), reacted(15, .bikeCar)]),
-            PlannedWalk(day: 21, hour: 19, minute: 30, route: short, events: [reacted(9, .dog)]),
+            // 2 weeks ago: 20–14 days ago (7 reactions, 2 close calls)
+            PlannedWalk(daysAgo: 20, hour: 19, minute: 45, route: short, events: [reacted(2, .kid)]),
+            PlannedWalk(daysAgo: 19, hour: 17, minute: 40, route: old, events: [reacted(4, .dog, at: balt43), reacted(28, .dog)]),
+            PlannedWalk(daysAgo: 18, hour: 13, minute: 15, route: cedar, events: [reacted(9, .kid)]),
+            PlannedWalk(daysAgo: 17, hour: 17, minute: 30, route: old, events: [closeCall(13, .bikeCar)]),
+            PlannedWalk(daysAgo: 16, hour: 17, minute: 40, route: old, events: [closeCall(10, .dog), reacted(15, .bikeCar)]),
+            PlannedWalk(daysAgo: 15, hour: 19, minute: 30, route: short, events: [reacted(9, .dog)]),
+            PlannedWalk(daysAgo: 14, hour: 17, minute: 40, route: old, events: [reacted(26, .dog)]),
 
-            // Week 4: Oct 28–Nov 3 (7 reactions, 3 close calls)
-            PlannedWalk(day: 22, hour: 19, minute: 30, route: short, events: [closeCall(1, .dog), reacted(11, .dog)]),
-            PlannedWalk(day: 23, hour: 17, minute: 45, route: loop, events: [reacted(14, .dog), reacted(30, .bikeCar)]),
-            PlannedWalk(day: 24, hour: 17, minute: 40, route: loop, events: [reacted(5, .dog, at: balt43)]),
-            PlannedWalk(day: 25, hour: 10, minute: 45, route: cedar, events: [closeCall(6, .kid)]),
-            PlannedWalk(day: 26, hour: 17, minute: 35, route: loop, events: [reacted(20, .dog, at: pine42)]),
-            PlannedWalk(day: 27, hour: 21, minute: 0, route: short, events: [reacted(8, .dog)]),
-            PlannedWalk(day: 28, hour: 17, minute: 40, route: loop, events: [reacted(8, .bikeCar), closeCall(17, .dog)]),
+            // Last week: 13–7 days ago (7 reactions, 3 close calls)
+            PlannedWalk(daysAgo: 13, hour: 17, minute: 45, route: old, events: [reacted(14, .dog), reacted(30, .bikeCar)]),
+            PlannedWalk(daysAgo: 12, hour: 17, minute: 40, route: old, events: [reacted(5, .dog, at: balt43)]),
+            PlannedWalk(daysAgo: 11, hour: 10, minute: 45, route: cedar, events: [closeCall(6, .kid)]),
+            PlannedWalk(daysAgo: 10, hour: 17, minute: 35, route: old, events: [reacted(20, .dog, at: pine42)]),
+            PlannedWalk(daysAgo: 9, hour: 21, minute: 0, route: short, events: [reacted(8, .dog)]),
+            PlannedWalk(daysAgo: 8, hour: 17, minute: 40, route: old, events: [reacted(8, .bikeCar), closeCall(17, .dog)]),
+            PlannedWalk(daysAgo: 7, hour: 19, minute: 30, route: short, events: [closeCall(1, .dog), reacted(11, .dog)]),
 
-            // Week 5: Nov 4–10 (4 reactions, 4 close calls, 5 calm walks)
-            PlannedWalk(day: 29, hour: 17, minute: 40, route: loop, events: [closeCall(8, .dog)]),
-            PlannedWalk(day: 30, hour: 17, minute: 45, route: loop),
-            PlannedWalk(day: 31, hour: 17, minute: 40, route: loop, events: [reacted(1, .dog), reacted(20, .dog, at: pine42)]),
-            PlannedWalk(day: 32, hour: 10, minute: 30, route: cedar, events: [closeCall(9, .dog)]),
-            PlannedWalk(day: 33, hour: 13, minute: 0, route: cedar),
-            PlannedWalk(day: 34, hour: 17, minute: 40, route: loop, events: [closeCall(14, .bikeCar)]),
-            // Tue Nov 10, the "Walk complete" screen: 6:12 PM, 31 min, 1.4 mi.
-            PlannedWalk(day: 35, hour: 18, minute: 12, route: loop, events: [
+            // This week: 6–1 days ago (4 reactions, 4 close calls, 5 calm walks).
+            // Luna has started trying the calmer Clark Park Loop.
+            PlannedWalk(daysAgo: 6, hour: 17, minute: 45, route: calm, events: [closeCall(8, .dog)]),
+            PlannedWalk(daysAgo: 5, hour: 17, minute: 40, route: old, events: [reacted(1, .dog), reacted(20, .dog, at: pine42)]),
+            PlannedWalk(daysAgo: 4, hour: 10, minute: 30, route: cedar, events: [closeCall(9, .dog)]),
+            PlannedWalk(daysAgo: 3, hour: 7, minute: 45, route: short),
+            PlannedWalk(daysAgo: 3, hour: 13, minute: 0, route: cedar),
+            PlannedWalk(daysAgo: 2, hour: 17, minute: 40, route: calm, events: [closeCall(14, .bikeCar)]),
+            // Yesterday, the "Walk complete" screen: 6:12 PM, 31 min, 1.4 mi.
+            PlannedWalk(daysAgo: 1, hour: 18, minute: 12, route: old, events: [
                 reacted(7, .bikeCar, at: balt43),                       // 6:19 PM
                 closeCall(13, .notSet, at: .corner(parkEntrance)),      // 6:25 PM, stayed calm
                 reacted(19, .notSet, at: pine42),                       // 6:31 PM, trigger not picked yet
@@ -170,10 +185,59 @@ enum SampleData {
         ]
     }()
 
-    // MARK: - Loading
+    // MARK: - Setup
 
     /// All the data types the app saves.
     static let modelTypes: [any PersistentModel.Type] = [Walk.self, Reaction.self, Hotspot.self, DogProfile.self]
+
+    /// Bump this when the sample data changes, so phones with the old version get the new one.
+    /// (This replaces everything saved, so only bump it while all data is still sample data.)
+    static let version = 2
+    private static let versionKey = "sampleDataVersion"
+
+    /// Run when the app opens: load the sample data if it's missing or outdated,
+    /// otherwise slide its dates forward so it still ends yesterday.
+    static func prepare(in context: ModelContext) {
+        let profileCount = (try? context.fetchCount(FetchDescriptor<DogProfile>())) ?? 0
+        if profileCount == 0 || UserDefaults.standard.integer(forKey: versionKey) < version {
+            reload(into: context)
+            UserDefaults.standard.set(version, forKey: versionKey)
+        } else {
+            moveDatesToEndYesterday(in: context)
+        }
+    }
+
+    /// Wipes everything and loads the sample data again (also used by the test screen).
+    static func reload(into context: ModelContext) {
+        try? context.delete(model: Reaction.self)
+        try? context.delete(model: Walk.self)
+        try? context.delete(model: Hotspot.self)
+        try? context.delete(model: DogProfile.self)
+        insertAll(into: context)
+    }
+
+    /// If the newest walk is older than yesterday, shift every walk and reaction forward
+    /// by whole days (same times of day) so the newest walk is yesterday again.
+    static func moveDatesToEndYesterday(in context: ModelContext, now: Date = .now) {
+        var newest = FetchDescriptor<Walk>(sortBy: [SortDescriptor(\.startTime, order: .reverse)])
+        newest.fetchLimit = 1
+        guard let latest = try? context.fetch(newest).first else { return }
+
+        let daysSince = calendar.dateComponents([.day], from: calendar.startOfDay(for: latest.startTime),
+                                                to: calendar.startOfDay(for: now)).day ?? 0
+        let shift = daysSince - 1
+        guard shift > 0 else { return }
+
+        func moved(_ date: Date) -> Date { calendar.date(byAdding: .day, value: shift, to: date)! }
+        for walk in (try? context.fetch(FetchDescriptor<Walk>())) ?? [] {
+            walk.startTime = moved(walk.startTime)
+            walk.endTime = moved(walk.endTime)
+        }
+        for reaction in (try? context.fetch(FetchDescriptor<Reaction>())) ?? [] {
+            reaction.time = moved(reaction.time)
+        }
+        try? context.save()
+    }
 
     /// In-memory copy of the sample data for Xcode previews (nothing is saved).
     @MainActor
@@ -182,23 +246,6 @@ enum SampleData {
                                             configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         insertAll(into: container.mainContext)
         return container
-    }
-
-    /// Adds the sample data the first time the app runs (when there's no dog profile yet).
-    static func loadIfEmpty(into context: ModelContext) {
-        let profileCount = (try? context.fetchCount(FetchDescriptor<DogProfile>())) ?? 0
-        if profileCount == 0 {
-            insertAll(into: context)
-        }
-    }
-
-    /// Wipes everything and loads the sample data again (used by the test screen).
-    static func reload(into context: ModelContext) {
-        try? context.delete(model: Reaction.self)
-        try? context.delete(model: Walk.self)
-        try? context.delete(model: Hotspot.self)
-        try? context.delete(model: DogProfile.self)
-        insertAll(into: context)
     }
 
     private static func insertAll(into context: ModelContext) {
@@ -214,7 +261,7 @@ enum SampleData {
                                reactionCount: 3, status: .temporarilyStressful))
 
         for plan in walks {
-            let start = date(day: plan.day, hour: plan.hour, minute: plan.minute)
+            let start = date(daysAgo: plan.daysAgo, hour: plan.hour, minute: plan.minute)
             let end = start.addingTimeInterval(Double(plan.route.minutes) * 60)
             let path = plan.route.path
             let walk = Walk(startTime: start, endTime: end,
@@ -246,18 +293,12 @@ enum SampleData {
 
     // MARK: - Helpers
 
-    /// Times are Philadelphia local time. Day 0 is Tuesday, October 6, 2026.
-    static let calendar: Calendar = {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "America/New_York")!
-        return cal
-    }()
+    /// The phone's own calendar and time zone, so "yesterday" and "5–7 PM" match the phone.
+    static var calendar: Calendar { .current }
 
-    static let firstDay = calendar.date(from: DateComponents(year: 2026, month: 10, day: 6))!
-
-    static func date(day: Int, hour: Int, minute: Int) -> Date {
-        let dayStart = calendar.date(byAdding: .day, value: day, to: firstDay)!
-        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: dayStart)!
+    static func date(daysAgo: Int, hour: Int, minute: Int, now: Date = .now) -> Date {
+        let day = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: now))!
+        return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
     }
 
     private static func nearestCorner(to point: Coordinate, in route: RoutePlan) -> Corner {

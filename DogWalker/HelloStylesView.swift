@@ -6,55 +6,40 @@
 //
 //  "Hello Styles" screen: a one-page showcase of everything in
 //  DesignSystem.swift (colors, text styles, button, card, icons, tab bar).
-//  Also has a temporary link to the Data Test screen.
+//  Opened from the Profile tab.
 //
 
 import SwiftUI
-import SwiftData
 
 struct HelloStylesView: View {
-    @State private var selectedTab: DWTab = .home
+    @State private var sampleTab: DWTab = .home
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    header
-                    colorsSection
-                    textStylesSection
-                    buttonSection
-                    cardSection
-                    iconsSection
-                    dataTestLink
-                }
-                .padding(20)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 28) {
+                header
+                colorsSection
+                textStylesSection
+                buttonSection
+                cardSection
+                iconsSection
+                tabBarSection
             }
-            .background(Color.dwOffWhite)
-            .toolbar(.hidden, for: .navigationBar)
-            // Tab bar stays pinned to the bottom of the screen.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                DWTabBar(selection: $selectedTab)
-            }
+            .padding(20)
         }
+        .background(Color.dwOffWhite)
+        .navigationTitle("Hello Styles")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
-    // MARK: Temporary link to the data test screen
+    // MARK: Tab bar sample (the real one is pinned to the bottom of the app)
 
-    private var dataTestLink: some View {
-        NavigationLink {
-            DataTestView()
-        } label: {
-            HStack {
-                Image(systemName: "tablecells")
-                    .foregroundStyle(Color.dwTeal)
-                Text("Open data test (temporary)")
-                    .font(DWFont.headline)
-                    .foregroundStyle(Color.dwTextPrimary)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .foregroundStyle(Color.dwTextSecondary)
-            }
-            .dwCard()
+    private var tabBarSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            sectionTitle("Tab Bar")
+            DWTabBar(selection: $sampleTab)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.black.opacity(0.08)))
         }
     }
 
@@ -201,6 +186,7 @@ struct HelloStylesView: View {
 }
 
 #Preview {
-    HelloStylesView()
-        .modelContainer(SampleData.previewContainer)
+    NavigationStack {
+        HelloStylesView()
+    }
 }

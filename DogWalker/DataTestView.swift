@@ -4,7 +4,7 @@
 //
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
-//  TEMPORARY test screen (opened from Hello Styles). Lists everything saved
+//  TEMPORARY test screen (opened from the Profile tab). Lists everything saved
 //  on the phone (dog profile, hotspots, walks, reactions) plus a few totals,
 //  so we can check the sample data loaded and matches the Figma numbers.
 //  Delete this file once the real screens are built.
@@ -51,6 +51,7 @@ struct DataTestView: View {
         Section {
             row("Walks", "\(walks.count)")
             row("Calm walks", "\(walks.filter(\.isCalm).count)")
+            row("Calm walks this week", "\(WalkStats.calmWalks(in: walks, weeksAgo: 0))")
             row("Reactions", "\(reacted.count)")
             row("Close calls", "\(reactions.count - reacted.count)")
             row("Reactions per week", weeklyCounts(of: .reacted))
@@ -60,7 +61,7 @@ struct DataTestView: View {
         } header: {
             Text("Summary")
         } footer: {
-            Text("Times are Philadelphia time. Weeks are 7-day blocks ending on the most recent walk, oldest first.")
+            Text("Weeks are rolling 7-day blocks ending today, oldest first (same as the Home screen).")
         }
     }
 
@@ -133,18 +134,11 @@ struct DataTestView: View {
         reactions.filter { $0.kind == .reacted }
     }
 
-    /// 7-day blocks counted back from the latest walk. Anything older goes in the first block.
+    /// Counts for the last 5 weeks, oldest first.
     private func weeklyCounts(of kind: ReactionKind) -> String {
-        guard let lastWalk = walks.first else { return "–" }
-        let cal = SampleData.calendar
-        let lastDay = cal.startOfDay(for: lastWalk.startTime)
-        var counts = [0, 0, 0, 0, 0]
-        for reaction in reactions where reaction.kind == kind {
-            let days = cal.dateComponents([.day], from: cal.startOfDay(for: reaction.time), to: lastDay).day ?? 0
-            let weeksAgo = min(days / 7, counts.count - 1)
-            counts[counts.count - 1 - weeksAgo] += 1
-        }
-        return counts.map(String.init).joined(separator: ", ")
+        (0..<5).reversed()
+            .map { String(WalkStats.count(kind, in: reactions, weeksAgo: $0)) }
+            .joined(separator: ", ")
     }
 
     private var eveningCount: Int {
@@ -193,7 +187,6 @@ struct DataTestView: View {
     private static let dateTime: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "EEE, MMM d, h:mm a"
-        f.timeZone = SampleData.calendar.timeZone
         return f
     }()
 }
