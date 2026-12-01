@@ -6,29 +6,55 @@
 //
 //  "Hello Styles" screen: a one-page showcase of everything in
 //  DesignSystem.swift (colors, text styles, button, card, icons, tab bar).
+//  Also has a temporary link to the Data Test screen.
 //
 
 import SwiftUI
+import SwiftData
 
 struct HelloStylesView: View {
     @State private var selectedTab: DWTab = .home
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                header
-                colorsSection
-                textStylesSection
-                buttonSection
-                cardSection
-                iconsSection
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    header
+                    colorsSection
+                    textStylesSection
+                    buttonSection
+                    cardSection
+                    iconsSection
+                    dataTestLink
+                }
+                .padding(20)
             }
-            .padding(20)
+            .background(Color.dwOffWhite)
+            .toolbar(.hidden, for: .navigationBar)
+            // Tab bar stays pinned to the bottom of the screen.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                DWTabBar(selection: $selectedTab)
+            }
         }
-        .background(Color.dwOffWhite)
-        // Tab bar stays pinned to the bottom of the screen.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            DWTabBar(selection: $selectedTab)
+    }
+
+    // MARK: Temporary link to the data test screen
+
+    private var dataTestLink: some View {
+        NavigationLink {
+            DataTestView()
+        } label: {
+            HStack {
+                Image(systemName: "tablecells")
+                    .foregroundStyle(Color.dwTeal)
+                Text("Open data test (temporary)")
+                    .font(DWFont.headline)
+                    .foregroundStyle(Color.dwTextPrimary)
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .foregroundStyle(Color.dwTextSecondary)
+            }
+            .dwCard()
         }
     }
 
@@ -176,4 +202,5 @@ struct HelloStylesView: View {
 
 #Preview {
     HelloStylesView()
+        .modelContainer(SampleData.previewContainer)
 }

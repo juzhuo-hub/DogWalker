@@ -73,8 +73,12 @@ struct CardModifier: ViewModifier {
         content
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color.dwCard, in: RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+            // Shadow goes on the white box only, so the text inside stays crisp.
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.dwCard)
+                    .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+            )
     }
 }
 

@@ -1,0 +1,162 @@
+//
+//  Models.swift
+//  DogWalker
+//
+//  Generated with Claude Code (Anthropic's AI coding assistant).
+//
+//  The app's data: walks, reactions, hotspots, and the dog profile.
+//  These use SwiftData, so they are saved on the phone automatically
+//  and are still there after the app is closed.
+//
+
+import Foundation
+import SwiftData
+import CoreLocation
+
+// MARK: - Small helper types
+
+/// One point on a map (latitude / longitude).
+nonisolated struct Coordinate: Codable, Hashable {
+    var latitude: Double
+    var longitude: Double
+
+    var clLocation: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
+}
+
+/// Did the dog react, or almost react?
+nonisolated enum ReactionKind: String, Codable, CaseIterable {
+    case reacted = "Reacted"
+    case closeCall = "Close call"
+}
+
+/// What set the dog off.
+nonisolated enum Trigger: String, Codable, CaseIterable {
+    case dog = "Dog"
+    case bikeCar = "Bike/Car"
+    case kid = "Kid"
+    case other = "Other"
+    case notSet = "Not set yet"   // logged on the watch, trigger not picked yet
+}
+
+/// How routes should treat a hotspot (from the "Walk complete" screen).
+nonisolated enum HotspotStatus: String, Codable, CaseIterable {
+    case temporarilyStressful = "Temporarily stressful"
+    case consistentlyDifficult = "Consistently difficult"
+}
+
+// MARK: - Walk
+
+@Model
+final class Walk {
+    var startTime: Date
+    var endTime: Date
+    var distanceMiles: Double
+    var routeName: String
+    var route: [Coordinate]   // the path walked, in order
+
+    /// Reactions logged during this walk. Deleting a walk deletes its reactions.
+    @Relationship(deleteRule: .cascade, inverse: \Reaction.walk)
+    var reactions: [Reaction] = []
+
+    init(startTime: Date, endTime: Date, distanceMiles: Double, routeName: String, route: [Coordinate]) {
+        self.startTime = startTime
+        self.endTime = endTime
+        self.distanceMiles = distanceMiles
+        self.routeName = routeName
+        self.route = route
+    }
+
+    var durationMinutes: Int {
+        Int(endTime.timeIntervalSince(startTime) / 60)
+    }
+
+    /// A "calm walk" has no reactions (close calls are OK).
+    var isCalm: Bool {
+        !reactions.contains { $0.kind == .reacted }
+    }
+}
+
+// MARK: - Reaction
+
+@Model
+final class Reaction {
+    var time: Date
+    var location: Coordinate
+    var placeName: String
+    var kind: ReactionKind
+    var trigger: Trigger
+    var walk: Walk?
+
+    init(time: Date, location: Coordinate, placeName: String, kind: ReactionKind, trigger: Trigger, walk: Walk? = nil) {
+        self.time = time
+        self.location = location
+        self.placeName = placeName
+        self.kind = kind
+        self.trigger = trigger
+        self.walk = walk
+    }
+}
+
+// MARK: - Hotspot
+
+@Model
+final class Hotspot {
+    var name: String
+    var location: Coordinate
+    var reactionCount: Int
+    var status: HotspotStatus
+
+    init(name: String, location: Coordinate, reactionCount: Int, status: HotspotStatus) {
+        self.name = name
+        self.location = location
+        self.reactionCount = reactionCount
+        self.status = status
+    }
+}
+
+// MARK: - Dog profile
+
+@Model
+final class DogProfile {
+    var name: String
+    var knownTriggers: [Trigger]
+    var dislikedPlaces: [String]
+
+    init(name: String, knownTriggers: [Trigger], dislikedPlaces: [String]) {
+        self.name = name
+        self.knownTriggers = knownTriggers
+        self.dislikedPlaces = dislikedPlaces
+    }
+}
+
+// MARK: - Route helpers
+
+extension Array where Element == Coordinate {
+    /// Total length of a path in miles.
+    var lengthInMiles: Double {
+        guard count > 1 else { return 0 }
+        var meters = 0.0
+        for i in 1..<count {
+            meters += self[i - 1].clLocation.distance(from: self[i].clLocation)
+        }
+        return meters / 1609.344
+    }
+
+    /// The point a given fraction (0 to 1) of the way along the path.
+    func point(atFraction fraction: Double) -> Coordinate {
+        guard let first = first, count > 1 else { return first ?? Coordinate(latitude: 0, longitude: 0) }
+        let target = Swift.max(0, Swift.min(1, fraction)) * lengthInMiles * 1609.344
+        var travelled = 0.0
+        for i in 1..<count {
+            let a = self[i - 1], b = self[i]
+            let leg = a.clLocation.distance(from: b.clLocation)
+            if travelled + leg >= target, leg > 0 {
+                let t = (target - travelled) / leg
+                return Coordinate(latitude: a.latitude + (b.latitude - a.latitude) * t,
+                                  longitude: a.longitude + (b.longitude - a.longitude) * t)
+            }
+            travelled += leg
+        }
+        return last ?? first
+    }
+}
