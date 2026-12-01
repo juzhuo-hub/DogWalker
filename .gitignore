@@ -1,0 +1,10 @@
+# Generated with Claude Code (Anthropic's AI coding assistant).
+
+# Mac junk
+.DS_Store
+
+# Xcode per-user settings and build output
+xcuserdata/
+*.xcuserstate
+DerivedData/
+build/
