@@ -5,12 +5,15 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  What the watch is showing and what happens when buttons are tapped:
-//    Walk screen → "Reacted" → Move away → What triggered Luna? → Trigger saved → Walk screen
+//    Walk screen → "Reacted" → Move away → What triggered Luna? → Trigger saved
+//      → Keep walking or Head home? → Walk screen (following the new way)
 //    Walk screen → "Close call" → short confirmation → Walk screen
 //  Each tap vibrates the watch and is sent to the phone right away.
 //  The phone also tells us (inside the walk state):
 //    - a hotspot warning: buzz and show it (once per warning), then back to the walk,
-//    - the next turn of the calmer way home after "Reacted", shown as a big arrow.
+//    - the next turn of the calmer way home after "Reacted", shown as a big arrow,
+//    - that "Keep walking / Head home" was answered on the phone (stop asking),
+//    - "You're home": show it with an End walk button.
 //
 
 import Foundation
@@ -27,6 +30,8 @@ final class WatchWalkModel {
         case triggerSaved
         case closeCallLogged
         case hotspotWarning(HotspotWarning)
+        case nextStep(reactionID: UUID)
+        case home
     }
 
     /// The four trigger choices (must match the phone's Trigger names).
@@ -40,6 +45,8 @@ final class WatchWalkModel {
     @ObservationIgnored private let connectivity = WatchConnectivityManager()
     /// Warnings already shown, so the same one (which arrives several ways) shows once.
     @ObservationIgnored private var shownWarnings: Set<String> = []
+    /// "Not yet" was tapped on "You're home" (don't show it again until a new arrival).
+    @ObservationIgnored private var homeDismissed = false
 
     init() {
         connectivity.onWalkState = { [weak self] state in
@@ -71,8 +78,17 @@ final class WatchWalkModel {
                 if let self, case .pickTrigger(let id) = self.screen { self.pick(trigger, for: id) }
             }
         }
-        DebugCommands.register("skip") { [weak self] in self?.skipTrigger() }
+        DebugCommands.register("skip") { [weak self] in
+            if let self, case .pickTrigger(let id) = self.screen { self.skipTrigger(id) }
+        }
         DebugCommands.register("dismiss") { [weak self] in self?.dismissWarning() }
+        DebugCommands.register("keepWalking") { [weak self] in
+            if let self, case .nextStep(let id) = self.screen { self.choose(.keepWalking, for: id) }
+        }
+        DebugCommands.register("headHome") { [weak self] in
+            if let self, case .nextStep(let id) = self.screen { self.choose(.headHome, for: id) }
+        }
+        DebugCommands.register("endWalk") { [weak self] in self?.endWalk() }
         #endif
     }
 
@@ -88,13 +104,33 @@ final class WatchWalkModel {
             switch screen {
             case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning:
                 show(.hotspotWarning(warning), thenReturnAfter: 15)
-            case .moveAway, .pickTrigger:
+            case .moveAway, .pickTrigger, .nextStep, .home:
                 break
             }
         }
 
-        // Directions just ended: the walker made it home or is well clear.
-        if previous.guidance != nil, state.guidance == nil, state.isActive {
+        // Answered on the phone: stop asking here.
+        if case .nextStep(let id) = screen, state.decidedReaction == id.uuidString {
+            screen = .walk
+        }
+
+        // The calmer way home reached home.
+        if state.atHome, !previous.atHome {
+            homeDismissed = false
+            WKInterfaceDevice.current().play(.success)
+        }
+        if state.atHome, !homeDismissed {
+            switch screen {
+            case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning, .nextStep:
+                screen = .home
+            case .moveAway, .pickTrigger, .home:
+                break
+            }
+        }
+        if !state.atHome, screen == .home { screen = .walk }
+
+        // Directions just ended: the walker made it home, back onto the route, or is well clear.
+        if previous.guidance != nil, state.guidance == nil, state.isActive, !state.atHome {
             escapeFinished = true
             WKInterfaceDevice.current().play(.success)
         }
@@ -104,7 +140,12 @@ final class WatchWalkModel {
             WKInterfaceDevice.current().play(.click)
         }
 
-        if !state.isActive, case .hotspotWarning = screen { screen = .walk }
+        if !state.isActive {
+            switch screen {
+            case .hotspotWarning, .nextStep, .home: screen = .walk
+            default: break
+            }
+        }
     }
 
     /// Retry unsent taps and ask the phone whether a walk is going on.
@@ -138,11 +179,45 @@ final class WatchWalkModel {
     func pick(_ trigger: String, for reactionID: UUID) {
         WKInterfaceDevice.current().play(.success)
         connectivity.send(.trigger(reactionID: reactionID, trigger: trigger))
-        show(.triggerSaved, thenReturnAfter: 1.5)
+        screen = .triggerSaved
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if screen == .triggerSaved { askNextStep(reactionID) }
+        }
     }
 
-    func skipTrigger() {
-        screen = .walk   // the reaction stays saved on the phone with no trigger yet
+    func skipTrigger(_ reactionID: UUID) {
+        askNextStep(reactionID)   // the reaction stays saved on the phone with no trigger yet
+    }
+
+    // MARK: - Keep walking or Head home?
+
+    private func askNextStep(_ reactionID: UUID) {
+        guard walk.isActive else { screen = .walk; return }
+        if walk.atHome { screen = .home; return }                                  // already home
+        if walk.decidedReaction == reactionID.uuidString { screen = .walk; return } // answered on the phone
+        connectivity.send(.askingNextStep(reactionID: reactionID))   // the phone shows the same choice
+        screen = .nextStep(reactionID: reactionID)
+    }
+
+    func choose(_ step: NextStep, for reactionID: UUID) {
+        WKInterfaceDevice.current().play(.click)
+        connectivity.send(.nextStep(reactionID: reactionID, step: step))
+        screen = .walk   // the arrow strip on the walk screen shows the new way
+    }
+
+    // MARK: - You're home
+
+    func endWalk() {
+        guard screen == .home else { return }
+        WKInterfaceDevice.current().play(.success)
+        connectivity.send(.endWalk(id: UUID()))
+        screen = .walk
+    }
+
+    func notHomeYet() {
+        homeDismissed = true
+        screen = .walk
     }
 
     // MARK: - Hotspot warning

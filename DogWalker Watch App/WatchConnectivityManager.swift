@@ -8,7 +8,7 @@
 //  - Learns whether a walk is going on: the phone tells us when it changes,
 //    and we also ask the phone ourselves (when the app opens and every few
 //    seconds during a walk), so a missed message can't leave us stuck.
-//  - Sends reactions and trigger picks to the phone. Each one waits in an
+//  - Sends reactions, trigger picks, "Keep walking / Head home" and "End walk" to the phone. Each one waits in an
 //    "outbox" (saved on the watch) until the phone confirms it arrived:
 //      phone reachable → sent instantly (well under 2 seconds),
 //      not reachable / failed → also handed to WatchConnectivity's background
@@ -48,11 +48,7 @@ final class WatchConnectivityManager: NSObject, WCSessionDelegate {
     /// Send a reaction or trigger to the phone.
     func send(_ event: WatchEvent) {
         var message = event.dictionary
-        let key: String
-        switch event {
-        case let .reaction(id, _, _): key = "reaction-\(id.uuidString)"
-        case let .trigger(id, _): key = "trigger-\(id.uuidString)"
-        }
+        let key = event.key
         message["key"] = key
         outbox.append(message)
         saveOutbox()

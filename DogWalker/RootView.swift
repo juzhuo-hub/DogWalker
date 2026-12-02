@@ -7,7 +7,9 @@
 //  The app's main frame: the four tabs (Home, Walks, Insights, Profile)
 //  with our custom tab bar pinned to the bottom, and the Walk screen shown on
 //  top while a walk is going on, then the Walk complete screen after "End walk".
-//  Also holds the simple placeholder screens for things we haven't built yet.
+//  The setup flow (SetupView) covers everything the first time the app opens,
+//  and again after Profile > Redo setup.
+//  Also holds the Profile tab and the simple placeholder screens.
 //
 
 import SwiftUI
@@ -18,6 +20,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(WalkController.self) private var walkController
     @State private var selectedTab: DWTab = .home
+    @AppStorage(SetupView.completeKey) private var setupComplete = false
 
     var body: some View {
         Group {
@@ -36,6 +39,15 @@ struct RootView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             DWTabBar(selection: $selectedTab)
+        }
+        // Setup: the first time the app opens, and after Profile > Redo setup (never mid-walk).
+        .fullScreenCover(isPresented: Binding(get: { !setupComplete && !walkController.isActive
+                                                         && walkController.finishedWalk == nil },
+                                              set: { _ in })) {
+            SetupView {
+                setupComplete = true
+                selectedTab = .home
+            }
         }
         // The Walk screen covers everything while a walk is going on.
         // "End walk" swaps it for the Walk complete screen; "Save walk" returns to Home.
@@ -58,6 +70,7 @@ struct RootView: View {
             DebugCommands.register("tab.walks") { selectedTab = .walks }
             DebugCommands.register("tab.insights") { selectedTab = .insights }
             DebugCommands.register("tab.home") { selectedTab = .home }
+            DebugCommands.register("tab.profile") { selectedTab = .profile }
         }
         #endif
         // If the app was left open overnight, keep the sample data ending yesterday.
@@ -71,11 +84,21 @@ struct RootView: View {
 
 // MARK: - Profile
 
-/// Placeholder Profile tab: the Demo mode switch, and links to the design system and data test screens.
+/// Profile tab: the dog's setup answers, "Redo setup", the Demo mode switch, and links
+/// to the design system and data test screens.
 struct ProfileView: View {
     @Query private var profiles: [DogProfile]
     @AppStorage(DemoWalker.enabledKey) private var demoMode = false
     @AppStorage(DemoWalker.speedKey) private var demoSpeed = 1
+    @AppStorage(SetupView.completeKey) private var setupComplete = false
+
+    private var profile: DogProfile? { profiles.first }
+
+    /// "Dog, Bike/Car, Skateboards"
+    private var triggersText: String {
+        let all = (profile?.knownTriggers.map(\.rawValue) ?? []) + (profile?.customTriggers ?? [])
+        return all.isEmpty ? "None picked" : all.joined(separator: ", ")
+    }
 
     var body: some View {
         List {
@@ -83,14 +106,26 @@ struct ProfileView: View {
                 HStack(spacing: 16) {
                     DogPhoto(size: 56)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(profiles.first?.name ?? "Your dog")
+                        Text(profile?.name ?? "Your dog")
                             .font(DWFont.title)
-                        Text("Profile coming soon")
+                        Text("West Philadelphia")
                             .font(DWFont.caption)
                             .foregroundStyle(Color.dwTextSecondary)
                     }
                 }
                 .padding(.vertical, 4)
+                LabeledContent("Triggers", value: triggersText)
+                LabeledContent("Places she dislikes", value: "\(profile?.dislikedPlaces.count ?? 0)")
+            }
+
+            Section {
+                Button {
+                    setupComplete = false   // RootView shows the setup flow
+                } label: {
+                    Label("Redo setup", systemImage: "arrow.counterclockwise")
+                }
+            } footer: {
+                Text("Walks through setup again, starting from \(profile?.name ?? "your dog")'s current answers. Walks and sample data stay as they are.")
             }
 
             Section {
@@ -167,5 +202,6 @@ struct PlaceholderView: View {
     let container = SampleData.previewContainer
     RootView()
         .environment(WalkController(context: container.mainContext, connectivity: PhoneConnectivity()))
+        .environment(RouteSuggester(context: container.mainContext))
         .modelContainer(container)
 }

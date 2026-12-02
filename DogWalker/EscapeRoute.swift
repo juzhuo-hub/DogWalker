@@ -17,6 +17,8 @@
 //  next turn ("Turn right on 43rd St", "in 80 ft") for the watch's big arrow.
 //  If no directions can be found, `fallbackGuidance` gives an arrow pointing
 //  away from the reaction spot instead.
+//  The same planner also finds the way back onto the rest of the planned walk
+//  when the walker picks "Keep walking" after a reaction (Arrival.rejoin).
 //
 
 import Foundation
@@ -77,6 +79,12 @@ struct EscapeRoute {
                         detail: Geo.distanceText(meters: next.along - along))
     }
 
+    /// The rest of the path from `along` meters on (starting exactly there).
+    func path(after along: Double) -> [Coordinate] {
+        guard !path.isEmpty else { return [] }
+        return [Geo.point(atAlong: along, in: self)] + zip(path, cumulative).filter { $0.1 > along }.map(\.0)
+    }
+
     // MARK: Fallback: an arrow pointing away from the reaction
 
     /// Used when Apple Maps can't give directions: point away from the reaction spot.
@@ -101,6 +109,25 @@ enum EscapePlanner {
     /// The escape path stays at least this far from every active hotspot, unless the
     /// walker already starts closer (then it may only move away from that hotspot).
     static let hotspotClearance = 250.0
+    /// A smaller clearance for "Keep walking": the planned route itself runs within a few
+    /// blocks of hotspots, so 250 m would rule out every way back onto it.
+    static let rejoinClearance = 120.0
+
+    /// Where an escape path ends.
+    enum Arrival {
+        case home     // the calmer way home
+        case rejoin   // back onto the rest of the planned walk ("Keep walking")
+
+        var symbol: String { self == .home ? "house.fill" : "arrow.triangle.merge" }
+        var title: String { self == .home ? "Arrive home" : "Rejoin your route" }
+    }
+
+    /// A place the path may end, plus a cost added to its score (e.g. how much of the
+    /// planned walk joining there would skip).
+    struct Destination {
+        let point: Coordinate
+        var extraCost: Double = 0
+    }
 
     /// Finds a calmer way home, or nil if Apple Maps can't give walking directions.
     /// - Parameters:
@@ -111,68 +138,86 @@ enum EscapePlanner {
     ///   - hotspots: places to stay away from
     static func plan(from start: Coordinate, reaction: Coordinate, heading: Double?,
                      home: Coordinate, hotspots: [Coordinate]) async -> EscapeRoute? {
+        await plan(from: start, reaction: reaction, heading: heading, destinations: [Destination(point: home)],
+                   hotspots: hotspots, clearance: hotspotClearance, detoursPerDestination: 3, arrival: .home)?.route
+    }
+
+    /// Finds the best calm path to any of `destinations` (see the other `plan`), and which one it reached.
+    static func plan(from start: Coordinate, reaction: Coordinate, heading: Double?,
+                     destinations: [Destination], hotspots: [Coordinate], clearance: Double,
+                     detoursPerDestination: Int, arrival: Arrival) async -> (route: EscapeRoute, destination: Int)? {
         // Detour corners: a block or a few away, not ahead of us, not near a hotspot.
         let corners = SampleData.allCorners.map(\.coordinate).filter { corner in
             let distance = Geo.meters(reaction, corner)
             guard distance >= 150, distance <= 500 else { return false }
-            guard !leadsTowardHotspot([start, corner], hotspots: hotspots) else { return false }
+            guard !leadsTowardHotspot([start, corner], hotspots: hotspots, clearance: clearance) else { return false }
             if let heading, abs(Geo.signedTurn(from: heading, to: Geo.bearing(from: reaction, to: corner))) < 60 {
                 return false   // straight ahead, toward where the trigger probably is
             }
             return true
         }
-        .sorted { Geo.meters(reaction, $0) + Geo.meters($0, home) < Geo.meters(reaction, $1) + Geo.meters($1, home) }
         // (Kept to a few options: Apple Maps limits how many directions an app can ask for per minute.)
-        let candidates: [Coordinate?] = [nil] + corners.prefix(3).map { Optional($0) }
+        var candidates: [(destination: Int, via: Coordinate?)] = []
+        for (index, destination) in destinations.enumerated() {
+            let end = destination.point
+            let detours = corners
+                .filter { Geo.meters($0, end) >= 60 }
+                .sorted { Geo.meters(reaction, $0) + Geo.meters($0, end) < Geo.meters(reaction, $1) + Geo.meters($1, end) }
+                .prefix(detoursPerDestination)
+            candidates.append((index, nil))
+            candidates += detours.map { (index, Optional($0)) }
+        }
 
         // Ask Apple Maps for every option at once.
-        let options = await withTaskGroup(of: (Coordinate?, [MKRoute]?).self) { group in
-            for via in candidates {
+        let options = await withTaskGroup(of: (Int, Coordinate?, [MKRoute]?).self) { group in
+            for candidate in candidates {
+                let end = destinations[candidate.destination].point
                 group.addTask {
-                    if let via {
+                    if let via = candidate.via {
                         guard let first = await walkingRoute(from: start, to: via),
-                              let second = await walkingRoute(from: via, to: home) else { return (via, nil) }
-                        return (via, [first, second])
+                              let second = await walkingRoute(from: via, to: end) else { return (candidate.destination, via, nil) }
+                        return (candidate.destination, via, [first, second])
                     }
-                    return (nil, await walkingRoute(from: start, to: home).map { [$0] })
+                    return (candidate.destination, nil, await walkingRoute(from: start, to: end).map { [$0] })
                 }
             }
-            var results: [(via: Coordinate?, legs: [MKRoute])] = []
-            for await (via, legs) in group {
-                if let legs { results.append((via, legs)) }
+            var results: [(destination: Int, via: Coordinate?, legs: [MKRoute])] = []
+            for await (destination, via, legs) in group {
+                if let legs { results.append((destination, via, legs)) }
             }
             return results
         }
 
-        var best: (route: EscapeRoute, score: Double)?
+        var best: (route: EscapeRoute, destination: Int, score: Double)?
         for option in options {
-            let route = build(from: option.legs, heading: heading)
-            let via = option.via.map { SampleData.placeName(near: $0) } ?? "straight home"
+            let route = build(from: option.legs, heading: heading, arrival: arrival)
+            let via = option.via.map { SampleData.placeName(near: $0) } ?? "direct"
             // A way that leads toward a hotspot is never offered, however short it is.
-            if leadsTowardHotspot(route.path, hotspots: hotspots) {
-                log.info("Escape option via \(via, privacy: .public) leads toward a hotspot; skipped")
+            if leadsTowardHotspot(route.path, hotspots: hotspots, clearance: clearance) {
+                log.info("Escape option \(option.destination) via \(via, privacy: .public) leads toward a hotspot; skipped")
                 continue
             }
-            let score = self.score(route, reaction: reaction, heading: heading)
-            log.info("Escape option via \(via, privacy: .public): \(Int(route.length)) m, score \(Int(score))")
-            if best == nil || score < best!.score { best = (route, score) }
+            let score = self.score(route, reaction: reaction, heading: heading) + destinations[option.destination].extraCost
+            log.info("Escape option \(option.destination) via \(via, privacy: .public): \(Int(route.length)) m, score \(Int(score))")
+            if best == nil || score < best!.score { best = (route, option.destination, score) }
         }
         if let best {
-            log.info("Escape route: \(Int(best.route.length)) m, turns: \(best.route.maneuvers.map(\.title).joined(separator: " → "), privacy: .public)")
+            log.info("Escape route (\(arrival.title, privacy: .public)): \(Int(best.route.length)) m, turns: \(best.route.maneuvers.map(\.title).joined(separator: " → "), privacy: .public)")
         } else {
-            log.error("No walking directions; using the fallback arrow")
+            log.error("No walking directions for \(arrival.title, privacy: .public)")
         }
-        return best?.route
+        return best.map { ($0.route, $0.destination) }
     }
 
     /// True if walking `path` would bring the walker toward an active hotspot: closer than
     /// `hotspotClearance` to one, or (if they already start that close) any closer than they are now.
-    static func leadsTowardHotspot(_ path: [Coordinate], hotspots: [Coordinate]) -> Bool {
+    static func leadsTowardHotspot(_ path: [Coordinate], hotspots: [Coordinate],
+                                   clearance: Double = hotspotClearance) -> Bool {
         guard let start = path.first else { return false }
         return hotspots.contains { hotspot in
             let now = Geo.meters(start, hotspot)
             // A little slack for GPS and street corners, but never back past a hotspot we're at.
-            let limit = min(hotspotClearance, max(now - 20, now * 0.6))
+            let limit = min(clearance, max(now - 20, now * 0.6))
             return densified(path).contains { Geo.meters($0, hotspot) < limit }
         }
     }
@@ -206,7 +251,7 @@ enum EscapePlanner {
         return score
     }
 
-    private static func walkingRoute(from a: Coordinate, to b: Coordinate) async -> MKRoute? {
+    static func walkingRoute(from a: Coordinate, to b: Coordinate) async -> MKRoute? {
         let request = MKDirections.Request()
         request.source = MKMapItem(location: a.clLocation, address: nil)
         request.destination = MKMapItem(location: b.clLocation, address: nil)
@@ -220,7 +265,7 @@ enum EscapePlanner {
     }
 
     /// Joins the legs into one path and turns Apple's steps into arrow-sized turns.
-    private static func build(from legs: [MKRoute], heading: Double?) -> EscapeRoute {
+    private static func build(from legs: [MKRoute], heading: Double?, arrival: Arrival) -> EscapeRoute {
         // Each Apple step is "walk this stretch, then do this" ("Take a right onto S 43rd St"),
         // so its instruction belongs at the END of its stretch.
         var path: [Coordinate] = []
@@ -243,7 +288,7 @@ enum EscapePlanner {
             let street = end.street   // nil for footpaths and unnamed steps
             let alreadyOnIt = street != nil && street == currentStreet
             defer { if let street { currentStreet = street } }
-            // Small jogs right before home are covered by "Arrive home".
+            // Small jogs right before the end are covered by "Arrive home" / "Rejoin your route".
             guard along < draft.length - 45 || along < 1 else { continue }
             let outgoing = Geo.bearing(from: Geo.point(atAlong: along, in: draft),
                                        to: Geo.point(atAlong: along + 12, in: draft))
@@ -283,7 +328,7 @@ enum EscapePlanner {
             if let last = result.last, maneuver.along - last.along < 8 { result.removeLast() }
             result.append(maneuver)
         }
-        maneuvers.append(.init(along: draft.length, symbol: "house.fill", title: "Arrive home"))
+        maneuvers.append(.init(along: draft.length, symbol: arrival.symbol, title: arrival.title))
         return EscapeRoute(path: path, maneuvers: maneuvers)
     }
 
@@ -372,7 +417,7 @@ enum Geo {
     }
 }
 
-private extension MKPolyline {
+extension MKPolyline {
     var coordinates: [Coordinate] {
         var points = [CLLocationCoordinate2D](repeating: .init(), count: pointCount)
         getCoordinates(&points, range: NSRange(location: 0, length: pointCount))

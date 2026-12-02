@@ -37,6 +37,19 @@ nonisolated enum Trigger: String, Codable, CaseIterable {
     case kid = "Kid"
     case other = "Other"
     case notSet = "Not set yet"   // logged on the watch, trigger not picked yet
+
+    /// The four a user can pick (not "Not set yet").
+    static let choices: [Trigger] = [.dog, .bikeCar, .kid, .other]
+
+    /// "where dogs usually are", for route reasons.
+    var usuallyText: String {
+        switch self {
+        case .dog: return "dogs usually are"
+        case .bikeCar: return "bikes and cars usually are"
+        case .kid: return "kids usually are"
+        case .other, .notSet: return "she usually reacts"
+        }
+    }
 }
 
 /// How routes should treat a hotspot (from the "Walk complete" screen).
@@ -131,12 +144,21 @@ final class Hotspot {
     var location: Coordinate
     var reactionCount: Int
     var status: HotspotStatus
+    /// When this place was last marked stressful (in setup or on Walk complete).
+    /// A "Temporarily stressful" place counts for 14 days from this or its last reaction,
+    /// whichever is later, so a place added in setup counts right away.
+    var markedAt: Date? = nil
+    /// true for places added in the setup flow ("Places she dislikes").
+    var fromSetup: Bool = false
 
-    init(name: String, location: Coordinate, reactionCount: Int, status: HotspotStatus) {
+    init(name: String, location: Coordinate, reactionCount: Int, status: HotspotStatus,
+         markedAt: Date? = nil, fromSetup: Bool = false) {
         self.name = name
         self.location = location
         self.reactionCount = reactionCount
         self.status = status
+        self.markedAt = markedAt
+        self.fromSetup = fromSetup
     }
 }
 
@@ -147,6 +169,10 @@ final class DogProfile {
     var name: String
     var knownTriggers: [Trigger]
     var dislikedPlaces: [String]
+    /// Triggers the user typed in during setup ("Skateboards").
+    var customTriggers: [String] = []
+    /// The dog's photo from setup (a small JPEG), or nil to use the default.
+    @Attribute(.externalStorage) var photoData: Data? = nil
 
     init(name: String, knownTriggers: [Trigger], dislikedPlaces: [String]) {
         self.name = name

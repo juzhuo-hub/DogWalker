@@ -14,6 +14,12 @@
 //  - warns (phone banner + watch) when the walk nears a hotspot, once per hotspot,
 //  - after "Reacted", finds a calmer way home (EscapeRoute.swift) and keeps the
 //    watch's arrow pointing at the next turn as the walker moves,
+//  - once the moment has passed, asks "Keep walking or Head home?" (watch and
+//    phone): Keep walking finds a way back onto the rest of the planned route
+//    that avoids the reaction spot and active hotspots; Head home keeps the
+//    calmer way home,
+//  - when the calmer way home reaches home, says "You're home" (watch and
+//    phone) with an End walk button, instead of the walk carrying on,
 //  - in Demo mode (Profile), takes its location from DemoWalker.swift instead of
 //    GPS: same readings, same rules, so everything above works the same.
 //
@@ -71,6 +77,10 @@ final class WalkController {
         /// Where the reaction happened, and its place name ("Baltimore Ave & 43rd St").
         let reaction: Coordinate
         let placeName: String
+        /// The reaction's id from the watch (nil for Terminal test taps).
+        var reactionID: UUID? = nil
+        /// Where this path ends: home, or back onto the planned route ("Keep walking").
+        var arrival: EscapePlanner.Arrival = .home
         /// Apple Maps path home; nil while it's being worked out, or if directions failed.
         var route: EscapeRoute?
         /// True if Apple Maps couldn't give directions (the watch shows a "walk away" arrow).
@@ -88,6 +98,14 @@ final class WalkController {
     }
     /// Set from a "Reacted" until the walker gets home (or the walk ends).
     private(set) var escape: Escape?
+
+    /// The path still planned for this walk, drawn on the map: the chosen route, or
+    /// after "Keep walking", the way back onto it plus the rest of it.
+    private(set) var plannedPath: [Coordinate] = []
+    /// The reaction whose "Keep walking or Head home?" is being asked right now (phone card).
+    private(set) var askingNextStep: UUID?
+    /// True once the calmer way home reached home ("You're home").
+    private(set) var arrivedHome = false
 
     var isActive: Bool { walk != nil }
     var startTime: Date? { walk?.startTime }
@@ -127,6 +145,15 @@ final class WalkController {
     @ObservationIgnored private var planning: Task<Void, Never>?
     @ObservationIgnored private var readingsOffRoute = 0
     @ObservationIgnored private var lastPlanned = Date.distantPast
+    /// The planned route still ahead, and how far along it the walker is (meters).
+    @ObservationIgnored private var progressRoute = EscapeRoute(path: [], maneuvers: [])
+    @ObservationIgnored private var plannedAlong = 0.0
+    /// The latest reaction on this walk (used if the escape already finished before a choice).
+    @ObservationIgnored private var lastReaction: (spot: Coordinate, placeName: String, id: UUID?)?
+    /// The reaction whose "Keep walking / Head home" was answered (first answer wins).
+    @ObservationIgnored private var decidedReaction: UUID?
+    /// After "Keep walking": the part of the planned route after the join point.
+    @ObservationIgnored private var rejoinRemainder: [Coordinate] = []
     /// What the watch was last told, so we only send when something changed.
     @ObservationIgnored private var lastSentState: WalkState?
 
@@ -172,6 +199,14 @@ final class WalkController {
         hotspotWarning = nil
         planning?.cancel()
         escape = nil
+        plannedPath = route.path
+        progressRoute = EscapeRoute(path: route.path, maneuvers: [])
+        plannedAlong = 0
+        lastReaction = nil
+        decidedReaction = nil
+        askingNextStep = nil
+        arrivedHome = false
+        rejoinRemainder = []
         refreshAlerts()
         if DemoWalker.isEnabled {
             let walker = DemoWalker()
@@ -203,6 +238,8 @@ final class WalkController {
         currentLocation = nil
         planning?.cancel()
         escape = nil
+        askingNextStep = nil
+        arrivedHome = false
         hotspotWarning = nil
         watchWarning = nil
         sendStateToWatch()
@@ -221,7 +258,9 @@ final class WalkController {
         }
         let state = WalkState(isActive: walk != nil, startTime: walk?.startTime, dogName: dogName,
                               warning: walk == nil ? nil : watchWarning,
-                              guidance: walk == nil ? nil : escape?.guidance)
+                              guidance: walk == nil ? nil : escape?.guidance,
+                              decidedReaction: walk == nil ? nil : decidedReaction?.uuidString,
+                              atHome: walk != nil && arrivedHome)
         guard state != lastSentState else { return }
         lastSentState = state
         connectivity.send(state)
@@ -341,6 +380,7 @@ final class WalkController {
         }
 
         checkHotspots(near: point.coordinate)
+        trackPlannedProgress(at: point.coordinate)
         followEscape(at: point.coordinate)
         sendStateToWatch()
     }
@@ -393,9 +433,19 @@ final class WalkController {
 
     // MARK: - Calmer way home
 
+    /// How far along the planned route the walker is (only while following it, not while rerouting).
+    private func trackPlannedProgress(at location: Coordinate) {
+        guard escape == nil, progressRoute.length > 0 else { return }
+        let (along, offBy) = progressRoute.progress(at: location, after: plannedAlong)
+        if offBy < 40 { plannedAlong = max(plannedAlong, along) }
+    }
+
     /// After a "Reacted": find a way away from the reaction spot, clear of hotspots, then home.
-    private func startEscape(from reaction: Coordinate, placeName: String) {
-        escape = Escape(reaction: reaction, placeName: placeName)
+    private func startEscape(from reaction: Coordinate, placeName: String, reactionID: UUID?) {
+        lastReaction = (reaction, placeName, reactionID)
+        arrivedHome = false
+        askingNextStep = nil
+        escape = Escape(reaction: reaction, placeName: placeName, reactionID: reactionID)
         escape?.guidance = EscapeRoute.fallbackGuidance(at: currentLocation ?? reaction, reaction: reaction, heading: heading)
         demo?.hold()   // the demo walker stops to calm the dog while the way home is worked out
         sendStateToWatch()
@@ -405,6 +455,10 @@ final class WalkController {
     /// Asks Apple Maps for the escape route, from where the walker is now.
     private func plan() {
         guard let escape else { return }
+        if escape.arrival == .rejoin {
+            planRejoin()
+            return
+        }
         let start = currentLocation ?? escape.reaction
         let home = SampleData.home.coordinate
         let hotspots = activeHotspots
@@ -415,7 +469,8 @@ final class WalkController {
         planning = Task { [weak self] in
             let found = await EscapePlanner.plan(from: start, reaction: escape.reaction, heading: heading,
                                                  home: home, hotspots: hotspots)
-            guard let self, !Task.isCancelled, self.escape?.reaction == escape.reaction else { return }
+            guard let self, !Task.isCancelled, self.escape?.reaction == escape.reaction,
+                  self.escape?.arrival == .home else { return }
             self.escape?.route = found
             self.escape?.directionsFailed = found == nil
             self.escape?.along = 0
@@ -457,8 +512,17 @@ final class WalkController {
         }
         let (along, offBy) = route.progress(at: location, after: current.along)
         if route.length - along < 20 || Geo.meters(location, route.path.last!) < 20 {
-            log.info("Home: escape route done")
             escape = nil
+            switch current.arrival {
+            case .home:
+                log.info("Home: escape route done, showing You're home")
+                arrivedHome = true
+                askingNextStep = nil
+            case .rejoin:
+                log.info("Back on the planned route")
+                progressRoute = EscapeRoute(path: rejoinRemainder, maneuvers: [])
+                plannedAlong = 0
+            }
             return
         }
         // Wandered off the path for a while: work out a new way from here.
@@ -470,6 +534,133 @@ final class WalkController {
         current.along = max(current.along, along)
         current.guidance = route.guidance(atAlong: current.along)
         escape = current
+    }
+
+    // MARK: - Keep walking / Head home
+
+    /// The answer to "Keep walking or Head home?", from the watch or the phone's card.
+    /// `id` is the reaction it's about (nil = the one being asked about now). First answer wins.
+    func chooseNextStep(_ step: NextStep, for id: UUID? = nil) {
+        guard walk != nil, !arrivedHome else { return }
+        let reactionID = id ?? askingNextStep ?? escape?.reactionID ?? lastReaction?.id
+        if let reactionID, reactionID == decidedReaction { return }   // already answered (or a re-sent message)
+        decidedReaction = reactionID
+        askingNextStep = nil
+        log.info("After the reaction: \(step.rawValue, privacy: .public)")
+        switch step {
+        case .keepWalking: keepWalking()
+        case .headHome: headHome()
+        }
+        sendStateToWatch()
+    }
+
+    /// Head home: keep the calmer way home, or work one out again if it already finished.
+    private func headHome() {
+        if var current = escape {
+            guard current.arrival != .home else { return }   // already heading home
+            current.arrival = .home
+            current.route = nil
+            current.directionsFailed = false
+            escape = current
+        } else {
+            guard let last = lastReaction ?? currentLocation.map({ ($0, "the reaction spot", nil) }) else { return }
+            escape = Escape(reaction: last.spot, placeName: last.placeName, reactionID: last.id)
+        }
+        plannedPath = route.path
+        demo?.hold()
+        plan()
+    }
+
+    /// Keep walking: find a way back onto the rest of the planned route.
+    private func keepWalking() {
+        if var current = escape {
+            current.arrival = .rejoin
+            current.route = nil
+            current.directionsFailed = false
+            escape = current
+        } else if let last = lastReaction {
+            escape = Escape(reaction: last.spot, placeName: last.placeName, reactionID: last.id, arrival: .rejoin)
+        } else {
+            return
+        }
+        planRejoin()
+    }
+
+    /// Places to join the rest of the planned route: ahead of where the walker left it,
+    /// well past the reaction spot, not next to a hotspot, and (if possible) where the
+    /// rest of the route doesn't pass the reaction spot again. Nearest first, at most 2.
+    private func rejoinPoints(reaction: Coordinate) -> [(destination: EscapePlanner.Destination, along: Double)] {
+        let route = progressRoute
+        let hotspots = activeHotspots
+        var picks: [(EscapePlanner.Destination, Double)] = []
+        for strict in [true, false] where picks.isEmpty {
+            var along = plannedAlong + 80
+            while along < route.length - 80, picks.count < 2 {
+                let point = Geo.point(atAlong: along, in: route)
+                var good = Geo.meters(point, reaction) >= 150
+                if strict {
+                    good = good && route.path(after: along).closestDistance(to: reaction) >= 60
+                        && hotspots.allSatisfy { Geo.meters($0, point) >= 100 }
+                }
+                if good {
+                    // Skipping more of the planned walk costs a little.
+                    picks.append((EscapePlanner.Destination(point: point, extraCost: (along - plannedAlong) * 0.3), along))
+                    along += 250
+                } else {
+                    along += 40
+                }
+            }
+        }
+        return picks
+    }
+
+    /// Asks Apple Maps for the way back onto the planned route, avoiding the reaction spot and hotspots.
+    private func planRejoin() {
+        guard let escape else { return }
+        let start = currentLocation ?? escape.reaction
+        let joins = rejoinPoints(reaction: escape.reaction)
+        guard !joins.isEmpty else {
+            // Nothing much left of the planned walk: the way home is the way to keep walking.
+            log.info("No route left to rejoin; heading home instead")
+            self.escape?.arrival = .home
+            plan()
+            return
+        }
+        let avoid = activeHotspots + [escape.reaction]
+        let heading = self.heading
+        lastPlanned = .now
+        readingsOffRoute = 0
+        demo?.hold()
+        sendStateToWatch()
+        planning?.cancel()
+        planning = Task { [weak self] in
+            let found = await EscapePlanner.plan(from: start, reaction: escape.reaction, heading: heading,
+                                                 destinations: joins.map(\.destination), hotspots: avoid,
+                                                 clearance: EscapePlanner.rejoinClearance,
+                                                 detoursPerDestination: 1, arrival: .rejoin)
+            guard let self, !Task.isCancelled, self.escape?.reaction == escape.reaction,
+                  self.escape?.arrival == .rejoin else { return }
+            if let found {
+                let remainder = self.progressRoute.path(after: joins[found.destination].along)
+                self.rejoinRemainder = remainder
+                self.escape?.route = found.route
+                self.escape?.directionsFailed = false
+                self.escape?.along = 0
+                self.plannedPath = found.route.path + remainder
+                self.demo?.follow(found.route.path + remainder)
+            } else {
+                // No directions: head straight for the nearest join point and carry on from there.
+                log.error("No directions back to the route; walking straight to it")
+                let remainder = self.progressRoute.path(after: joins[0].along)
+                self.escape = nil
+                self.progressRoute = EscapeRoute(path: [start] + remainder, maneuvers: [])
+                self.plannedAlong = 0
+                self.plannedPath = [start] + remainder
+                self.demo?.follow([start] + remainder)
+            }
+            if let location = self.currentLocation { self.followEscape(at: location) }
+            self.sendStateToWatch()
+        }
     }
 
     /// Where the phone was at a given time on the current walk (from good readings only).
@@ -490,6 +681,15 @@ final class WalkController {
         case let .trigger(id, triggerText):
             guard let trigger = Trigger(rawValue: triggerText) else { return }
             setTrigger(trigger, forReaction: id)
+        case let .askingNextStep(id):
+            guard walk != nil, !arrivedHome, decidedReaction != id else { return }
+            askingNextStep = id
+        case let .nextStep(id, step):
+            chooseNextStep(step, for: id)
+        case .endWalk:
+            // Only from the "You're home" screen, so a late message can't end a new walk.
+            guard arrivedHome else { return }
+            end()
         }
     }
 
@@ -525,7 +725,7 @@ final class WalkController {
             reactions.append(reaction)
             refreshAlerts()   // a new reaction can turn a place into a hotspot worth warning about
             if kind == .reacted, Date.now.timeIntervalSince(time) < 120 {
-                startEscape(from: location, placeName: reaction.placeName)
+                startEscape(from: location, placeName: reaction.placeName, reactionID: id)
             }
         }
         log.info("Saved \(kind.rawValue, privacy: .public) at \(location.latitude), \(location.longitude) (\(reaction.placeName, privacy: .public))")
@@ -535,6 +735,11 @@ final class WalkController {
     /// Terminal shortcut (see DogWalkerApp.swift): acts as if the watch's button was tapped now.
     func simulateWatchTap(_ kind: ReactionKind) {
         handle(.reaction(id: UUID(), kind: kind.rawValue, time: .now))
+    }
+
+    /// Terminal shortcut: as if the watch reached "Keep walking or Head home?".
+    func simulateAskingNextStep() {
+        if let id = lastReaction?.id { handle(.askingNextStep(reactionID: id)) }
     }
     #endif
 

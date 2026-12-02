@@ -5,8 +5,9 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  Which hotspots are worth a warning during a walk, and what to say about them.
-//  A hotspot gets a warning only if it is marked "Consistently difficult", or if
-//  Luna reacted there at least twice in the last 30 days. A place where she
+//  A hotspot gets a warning only if it is marked "Consistently difficult", was
+//  added in setup as a place she dislikes, or Luna reacted there at least twice
+//  in the last 30 days. A place where she
 //  reacted just once never triggers a warning, and neither do reactions marked
 //  "Just this once" or faded hotspots (see HotspotRules.swift).
 //
@@ -34,7 +35,8 @@ struct HotspotAlert {
         return HotspotRules.active(hotspots, reactions: reactions, now: now).compactMap { spot in
             let here = HotspotRules.countedReactions(near: spot.location, in: reactions)
             let recent = here.filter { now.timeIntervalSince($0.time) <= recentDays * 24 * 3600 }
-            guard spot.status == .consistentlyDifficult || recent.count >= minimumRecentReactions else { return nil }
+            guard spot.status == .consistentlyDifficult || spot.fromSetup
+                    || recent.count >= minimumRecentReactions else { return nil }
             return HotspotAlert(name: spot.name, location: spot.location,
                                 reactionCount: here.count,
                                 usualTrigger: usualTrigger(in: here))

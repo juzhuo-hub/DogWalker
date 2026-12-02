@@ -9,6 +9,10 @@
 //  (calculated from saved data), and the "Start walk" button, which opens
 //  the Walk screen (WalkView). Below that, the user's other saved routes,
 //  each with its own Start button.
+//  The suggested walk comes from RouteSuggester.swift, with a short reason
+//  ("Skips the stretch of Baltimore Ave where dogs usually are"). It's worked out again
+//  whenever hotspots, counted reactions or her triggers change. The arrow
+//  opens 2–3 alternatives to choose from.
 //
 
 import SwiftUI
@@ -17,6 +21,7 @@ import MapKit
 
 struct HomeView: View {
     @Environment(WalkController.self) private var walkController
+    @Environment(RouteSuggester.self) private var suggester
     @Query private var profiles: [DogProfile]
     @Query private var walks: [Walk]
     @Query private var reactions: [Reaction]
@@ -25,8 +30,7 @@ struct HomeView: View {
     /// Hotspots routes should still avoid (faded ones left out; see HotspotRules.swift).
     private var activeHotspots: [Hotspot] { HotspotRules.active(hotspots, reactions: reactions) }
 
-    /// For now the suggestion is always the calm Clark Park Loop.
-    private let suggestedRoute = SampleData.clarkParkLoop
+    @State private var showingAlternatives = false
 
     var body: some View {
         ScrollView {
@@ -35,10 +39,15 @@ struct HomeView: View {
                 Text("WEST PHILADELPHIA")
                     .font(DWFont.eyebrow)
                     .foregroundStyle(Color.dwTextSecondary)
-                SuggestedWalkCard(route: suggestedRoute, hotspots: activeHotspots)
+                if let suggestion = suggester.chosen {
+                    SuggestedWalkCard(suggestion: suggestion, hotspots: activeHotspots,
+                                      title: suggester.isBestChosen ? "Today's suggested walk" : "Your pick for today",
+                                      onShowAlternatives: { showingAlternatives = true })
+                }
                 statsRow
                 Button("Start walk") {
-                    walkController.start(route: suggestedRoute)   // RootView then shows the Walk screen
+                    // RootView then shows the Walk screen.
+                    walkController.start(route: suggester.chosen?.plan ?? SampleData.clarkParkLoop)
                 }
                 .buttonStyle(.dwPrimary)
                 savedRoutes
@@ -47,6 +56,14 @@ struct HomeView: View {
         }
         .background(Color.dwOffWhite)
         .toolbar(.hidden, for: .navigationBar)
+        // Recalculate whenever hotspots, counted reactions or her triggers change.
+        .task(id: RouteSuggester.fingerprint(hotspots: hotspots, reactions: reactions, profiles: profiles)) {
+            suggester.refresh()
+        }
+        .sheet(isPresented: $showingAlternatives) {
+            AlternativesSheet(hotspots: activeHotspots)
+                .presentationDetents([.medium, .large])
+        }
     }
 
     // MARK: Header
@@ -130,51 +147,177 @@ struct HomeView: View {
 // MARK: - Suggested walk card
 
 struct SuggestedWalkCard: View {
-    let route: SampleData.RoutePlan
+    let suggestion: RouteSuggester.Suggestion
     let hotspots: [Hotspot]
+    var title = "Today's suggested walk"
+    let onShowAlternatives: () -> Void
 
-    /// A hotspot counts as avoided if the route never comes within this many meters of it.
-    private let avoidDistance = 100.0
-
-    private var avoidedCount: Int {
-        hotspots.filter { route.path.closestDistance(to: $0.location) > avoidDistance }.count
-    }
-
-    /// Typical dog-walk pace (about 2.8 mph), rounded to the nearest 5 minutes.
-    private var minutesText: String {
-        let minutes = route.miles / 2.8 * 60
-        return "about \(Int((minutes / 5).rounded()) * 5) min"
-    }
+    private var route: SampleData.RoutePlan { suggestion.plan }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("Today's suggested walk")
-                    .font(DWFont.headline)
-                Spacer()
-                Image(systemName: "arrow.right")
-                    .foregroundStyle(Color.dwTeal)
+            Button(action: onShowAlternatives) {
+                HStack {
+                    Text(title)
+                        .font(DWFont.headline)
+                    Spacer()
+                    Image(systemName: "arrow.right")
+                        .foregroundStyle(Color.dwTeal)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Shows other routes to choose from")
 
             RouteMap(route: route.path, hotspots: hotspots)
+                .id(route.name)   // re-fit the map when the suggestion changes
                 .frame(height: 200)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
-            Text(route.name)
-                .font(DWFont.title)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(route.name)
+                    .font(DWFont.title)
+                RouteReason(suggestion: suggestion)
+            }
 
             HStack {
-                Text("\(route.miles, specifier: "%.1f") mi · \(minutesText)")
+                Text("\(route.miles, specifier: "%.1f") mi · about \(route.minutes) min")
                     .font(DWFont.caption)
                     .foregroundStyle(Color.dwTextSecondary)
                 Spacer()
-                if avoidedCount > 0 {
-                    DWChip(text: "Avoids \(avoidedCount) hotspot\(avoidedCount == 1 ? "" : "s")")
-                }
+                HotspotChip(suggestion: suggestion)
             }
         }
         .foregroundStyle(Color.dwTextPrimary)
         .dwCard()
+    }
+}
+
+/// The one-line reason for a suggestion, with a small icon.
+struct RouteReason: View {
+    let suggestion: RouteSuggester.Suggestion
+
+    var body: some View {
+        Label {
+            Text(suggestion.reason)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: suggestion.passedHotspots > 0 ? "exclamationmark.triangle.fill" : "sparkles")
+                .foregroundStyle(suggestion.passedHotspots > 0 ? Color.dwOrange : Color.dwTeal)
+        }
+        .font(DWFont.body)
+        .foregroundStyle(Color.dwTextSecondary)
+    }
+}
+
+/// "Avoids 2 hotspots" (or "Passes 1 hotspot").
+struct HotspotChip: View {
+    let suggestion: RouteSuggester.Suggestion
+
+    var body: some View {
+        if suggestion.passedHotspots > 0 {
+            DWChip(text: "Passes \(suggestion.passedHotspots) hotspot\(suggestion.passedHotspots == 1 ? "" : "s")",
+                   color: .dwReacted)
+        } else if suggestion.avoidedHotspots > 0 {
+            DWChip(text: "Avoids \(suggestion.avoidedHotspots) hotspot\(suggestion.avoidedHotspots == 1 ? "" : "s")")
+        }
+    }
+}
+
+// MARK: - Alternatives
+
+/// Opened from the suggested walk's arrow: the suggestion plus 2–3 other loops to choose from.
+struct AlternativesSheet: View {
+    @Environment(RouteSuggester.self) private var suggester
+    @Environment(\.dismiss) private var dismiss
+    let hotspots: [Hotspot]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(suggester.suggestions.first?.isSaved == true
+                         ? "Couldn't reach Apple Maps, so these are your saved loops."
+                         : "Loops around home, calmest first.")
+                        .font(DWFont.body)
+                        .foregroundStyle(Color.dwTextSecondary)
+                    ForEach(Array(suggester.suggestions.enumerated()), id: \.element.id) { index, suggestion in
+                        AlternativeRow(suggestion: suggestion, hotspots: hotspots, isBest: index == 0,
+                                       isChosen: suggestion.id == suggester.chosen?.id) {
+                            suggester.choose(suggestion)
+                            dismiss()
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .background(Color.dwOffWhite)
+            .navigationTitle("Choose today's walk")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .tint(Color.dwTeal)
+    }
+}
+
+private struct AlternativeRow: View {
+    let suggestion: RouteSuggester.Suggestion
+    let hotspots: [Hotspot]
+    let isBest: Bool
+    let isChosen: Bool
+    let onChoose: () -> Void
+
+    var body: some View {
+        Button(action: onChoose) {
+            HStack(alignment: .top, spacing: 14) {
+                RouteMap(route: suggestion.plan.path, hotspots: hotspots)
+                    .frame(width: 80, height: 80)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(suggestion.plan.name)
+                            .font(DWFont.headline)
+                            .foregroundStyle(Color.dwTextPrimary)
+                            .lineLimit(2)
+                        if isBest {
+                            Text("BEST")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Color(hex: 0x1E6F65))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.dwTealLight, in: Capsule())
+                        }
+                    }
+                    Text("\(suggestion.plan.miles, specifier: "%.1f") mi · about \(suggestion.plan.minutes) min")
+                        .font(DWFont.caption)
+                        .foregroundStyle(Color.dwTextSecondary)
+                    RouteReason(suggestion: suggestion)
+                        .font(DWFont.caption)
+                    HotspotChip(suggestion: suggestion)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(isChosen ? Color.dwTeal : Color.dwTextSecondary.opacity(0.4))
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.dwCard)
+                    .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(isChosen ? Color.dwTeal : .clear, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }
 
@@ -278,14 +421,19 @@ struct RouteMap: View {
 
 // MARK: - Dog photo
 
-/// Shows the photo named "LunaPhoto" from Assets if there is one,
-/// otherwise a placeholder dog icon.
+/// Shows the photo picked in setup, else the photo named "LunaPhoto" from Assets
+/// if there is one, otherwise a placeholder dog icon.
 struct DogPhoto: View {
     var size: CGFloat = 64
+    @Query private var profiles: [DogProfile]
 
     var body: some View {
         Group {
-            if let photo = UIImage(named: "LunaPhoto") {
+            if let data = profiles.first?.photoData, let photo = UIImage(data: data) {
+                Image(uiImage: photo)
+                    .resizable()
+                    .scaledToFill()
+            } else if let photo = UIImage(named: "LunaPhoto") {
                 Image(uiImage: photo)
                     .resizable()
                     .scaledToFill()
@@ -310,5 +458,6 @@ struct DogPhoto: View {
         HomeView()
     }
     .environment(WalkController(context: container.mainContext, connectivity: PhoneConnectivity()))
+    .environment(RouteSuggester(context: container.mainContext))
     .modelContainer(container)
 }

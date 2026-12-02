@@ -10,7 +10,8 @@
 //      marked "Just this once". A single "Just this once" never makes a hotspot.
 //    - "Consistently difficult" hotspots always stay.
 //    - "Temporarily stressful" hotspots fade 14 days after the last reaction
-//      that counts there.
+//      that counts there, or after the day it was marked (in setup or on Walk
+//      complete), whichever is later.
 //  It also saves the choices from the "How should routes treat this spot?" card.
 //
 
@@ -41,7 +42,8 @@ enum HotspotRules {
     /// The day a "Temporarily stressful" hotspot stops counting (nil if it never fades).
     static func fadeDate(of hotspot: Hotspot, in reactions: [Reaction]) -> Date? {
         guard hotspot.status == .temporarilyStressful else { return nil }
-        let last = countedReactions(near: hotspot.location, in: reactions).map(\.time).max() ?? .distantPast
+        let lastReaction = countedReactions(near: hotspot.location, in: reactions).map(\.time).max() ?? .distantPast
+        let last = max(lastReaction, hotspot.markedAt ?? .distantPast)
         return last.addingTimeInterval(fadeDays * 24 * 3600)
     }
 
@@ -127,6 +129,7 @@ enum HotspotRules {
                 return new
             }()
             spot.status = status
+            spot.markedAt = .now
             spot.reactionCount = reactionCount(for: spot, in: allReactions)
         }
         try? context.save()

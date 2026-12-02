@@ -14,6 +14,10 @@
 //  of it), a "Rerouting away from reaction" label sits above the bottom card
 //  (off the map, so it never covers the path or the dot), and the bottom card
 //  becomes "A calmer way home. Follow your watch."
+//  Once the moment has passed, the same "Keep walking / Head home" choice as the
+//  watch shows here; Keep walking draws the way back onto the rest of the route.
+//  When the calmer way home reaches home, a "You're home" card with End walk
+//  replaces the bottom card.
 //
 
 import SwiftUI
@@ -31,6 +35,7 @@ struct WalkView: View {
     var body: some View {
         ZStack {
             WalkMap(route: walkController.route.path,
+                    plannedPath: walkController.plannedPath,
                     hotspots: HotspotRules.active(hotspots, reactions: allReactions),
                     userLocation: walkController.currentLocation, reactions: walkController.reactions,
                     escapePath: walkController.escape?.route?.path,
@@ -45,25 +50,37 @@ struct WalkView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer()
-                if let escape = walkController.escape {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if escape.route != nil {
-                            ReroutingLabel()
-                        }
-                        EscapeCard(escape: escape, dogName: dogName)
-                    }
-                    .transition(.opacity)
+                if walkController.arrivedHome {
+                    ArrivedHomeCard(dogName: dogName, onEnd: walkController.end)
+                        .transition(.opacity)
                 } else {
-                    watchCard
+                    if walkController.askingNextStep != nil {
+                        NextStepCard(dogName: dogName) { walkController.chooseNextStep($0) }
+                            .padding(.bottom, 10)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+                    if let escape = walkController.escape {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if escape.route != nil, walkController.askingNextStep == nil {
+                                ReroutingLabel(arrival: escape.arrival)
+                            }
+                            EscapeCard(escape: escape, dogName: dogName)
+                        }
+                        .transition(.opacity)
+                    } else if walkController.askingNextStep == nil {
+                        watchCard
+                    }
+                    endButton
+                        .padding(.top, 16)
                 }
-                endButton
-                    .padding(.top, 16)
             }
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 12)
             .animation(.easeInOut(duration: 0.3), value: walkController.hotspotWarning?.name)
             .animation(.easeInOut(duration: 0.3), value: walkController.escape == nil)
+            .animation(.easeInOut(duration: 0.3), value: walkController.askingNextStep)
+            .animation(.easeInOut(duration: 0.3), value: walkController.arrivedHome)
         }
     }
 
@@ -198,7 +215,8 @@ struct HotspotBanner: View {
     }
 
     private var details: String {
-        let count = "\(alert.reactionCount) reaction\(alert.reactionCount == 1 ? "" : "s") here"
+        let count = alert.reactionCount == 0 ? "A place you marked to avoid"
+            : "\(alert.reactionCount) reaction\(alert.reactionCount == 1 ? "" : "s") here"
         return [count, alert.usualTrigger].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -219,7 +237,8 @@ struct EscapeCard: View {
                     .frame(width: 56, height: 56)
                     .background(Color.dwTealLight, in: RoundedRectangle(cornerRadius: 14))
                 Text(escape.directionsFailed ? "Give \(dogName) some space.\nFollow your watch."
-                                             : "A calmer way home.\nFollow your watch.")
+                     : escape.arrival == .rejoin ? "Back to your walk.\nFollow your watch."
+                     : "A calmer way home.\nFollow your watch.")
                     .font(DWFont.headline)
                     .foregroundStyle(Color.dwTextPrimary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -255,15 +274,97 @@ struct EscapeCard: View {
         if escape.directionsFailed {
             return "Couldn't get walking directions, so your watch points away from \(escape.avoidName)."
         }
+        if escape.arrival == .rejoin {
+            if escape.route == nil { return "Finding a way back onto your route…" }
+            return "Rejoining your route, away from \(escape.avoidName) and hotspots."
+        }
         if escape.route == nil { return "Finding a calmer way home…" }
         return "Route adjusted to avoid \(escape.avoidName)."
     }
 }
 
-/// "Rerouting away from reaction", shown just above the calmer-way-home card.
-struct ReroutingLabel: View {
+/// "Keep walking or Head home?" once the moment has passed (the watch asks the same;
+/// whichever is answered first wins).
+struct NextStepCard: View {
+    let dogName: String
+    let onChoose: (NextStep) -> Void
+
     var body: some View {
-        Label("Rerouting away from reaction", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("MOMENT PASSED")
+                    .font(DWFont.eyebrow)
+                    .foregroundStyle(Color(hex: 0x1E6F65))
+                Text("Is \(dogName) ready to keep going?")
+                    .font(DWFont.headline)
+                    .foregroundStyle(Color.dwTextPrimary)
+                Text("Keep walking rejoins your route away from the reaction spot.")
+                    .font(DWFont.caption)
+                    .foregroundStyle(Color.dwTextSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Button { onChoose(.keepWalking) } label: {
+                    Label("Keep walking", systemImage: "arrow.triangle.merge")
+                        .font(DWFont.headline)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color.dwTeal, in: Capsule())
+                }
+                Button { onChoose(.headHome) } label: {
+                    Label("Head home", systemImage: "house.fill")
+                        .font(DWFont.headline)
+                        .foregroundStyle(Color.dwTeal)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 13)
+                        .background(Color.dwTealLight, in: Capsule())
+                }
+            }
+            .buttonStyle(.plain)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .dwCard()
+    }
+}
+
+/// "You're home": shown when the calmer way home reaches home, instead of the walk carrying on.
+struct ArrivedHomeCard: View {
+    let dogName: String
+    let onEnd: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(spacing: 14) {
+                Image(systemName: "house.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(Color.dwTeal)
+                    .frame(width: 56, height: 56)
+                    .background(Color.dwTealLight, in: RoundedRectangle(cornerRadius: 14))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("You're home")
+                        .font(DWFont.title)
+                        .foregroundStyle(Color.dwTextPrimary)
+                    Text("Nice job staying calm with \(dogName).")
+                        .font(DWFont.body)
+                        .foregroundStyle(Color.dwTextSecondary)
+                }
+            }
+            Button("End walk", action: onEnd)
+                .buttonStyle(.dwPrimary)
+        }
+        .dwCard()
+    }
+}
+
+/// "Rerouting away from reaction" (or "Rejoining your route"), shown just above the bottom card.
+struct ReroutingLabel: View {
+    var arrival: EscapePlanner.Arrival = .home
+
+    var body: some View {
+        Label(arrival == .rejoin ? "Rejoining your route" : "Rerouting away from reaction",
+              systemImage: "arrow.triangle.turn.up.right.diamond.fill")
             .font(.system(.footnote, weight: .semibold))
             .foregroundStyle(Color(hex: 0x1E6F65))   // darker teal, readable on white
             .padding(.horizontal, 14)
@@ -279,6 +380,8 @@ struct ReroutingLabel: View {
 /// location (blue dot), and a dot for each reaction (bright orange) or close call (amber) on this walk.
 struct WalkMap: View {
     let route: [Coordinate]
+    /// The path still planned (differs from `route` after "Keep walking": the way back plus the rest).
+    var plannedPath: [Coordinate]? = nil
     let hotspots: [Hotspot]
     let userLocation: Coordinate?
     let reactions: [Reaction]
@@ -288,13 +391,23 @@ struct WalkMap: View {
     var reactionSpot: Coordinate? = nil
 
     @State private var position: MapCameraPosition = .automatic
+
+    private var isRerouted: Bool {
+        guard let plannedPath, !plannedPath.isEmpty else { return false }
+        return plannedPath != route
+    }
     @State private var size = CGSize(width: 402, height: 874)
 
     var body: some View {
         Map(position: $position) {
             MapPolyline(coordinates: route.map(\.clCoordinate))
-                .stroke(Color.dwTeal.opacity(escapePath == nil ? 1 : 0.3),
+                .stroke(Color.dwTeal.opacity(escapePath == nil && !isRerouted ? 1 : 0.3),
                         style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+
+            if isRerouted, let plannedPath {
+                MapPolyline(coordinates: plannedPath.map(\.clCoordinate))
+                    .stroke(Color.dwTeal, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
+            }
 
             if let escapePath {
                 // White edge under the teal line, like the Figma reroute screen.

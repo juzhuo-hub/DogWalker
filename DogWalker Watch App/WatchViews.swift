@@ -8,8 +8,9 @@
 //  idle ("Start a walk on your phone"), the walk screen (big bright-orange
 //  "Reacted", amber "Close call"), "Move away from trigger" with a big arrow
 //  for the next turn of the calmer way home ("Turn right on 43rd St", "in 80 ft"),
-//  "What triggered Luna?", "Trigger saved", the close-call confirmation, and
-//  the "Hotspot ahead" warning.
+//  "What triggered Luna?", "Trigger saved", "Keep walking or Head home?",
+//  "You're home" (with End walk), the close-call confirmation, and the
+//  "Hotspot ahead" warning.
 //
 
 import SwiftUI
@@ -68,6 +69,10 @@ struct WatchRootView: View {
                              color: .dwCloseCall)
         case .hotspotWarning(let warning):
             HotspotWarningView(warning: warning)
+        case .nextStep(let id):
+            NextStepView(reactionID: id)
+        case .home:
+            ArrivedHomeView()
         }
     }
 }
@@ -247,7 +252,8 @@ struct HotspotWarningView: View {
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.7)
-            Text("\(warning.reactionCount) reaction\(warning.reactionCount == 1 ? "" : "s") here")
+            Text(warning.reactionCount == 0 ? "A place you marked to avoid"
+                 : "\(warning.reactionCount) reaction\(warning.reactionCount == 1 ? "" : "s") here")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             if let trigger = warning.usualTrigger {
@@ -308,12 +314,102 @@ struct TriggerPickerView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                Button("Skip for now", action: model.skipTrigger)
+                Button("Skip for now") { model.skipTrigger(reactionID) }
                     .buttonStyle(.plain)
                     .font(.footnote)
                     .foregroundStyle(Color.dwTealBright)
                     .padding(.top, 2)
             }
+        }
+    }
+}
+
+// MARK: - Keep walking or Head home?
+
+struct NextStepView: View {
+    @Environment(WatchWalkModel.self) private var model
+    let reactionID: UUID
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "pawprint.fill")
+                .font(.system(size: 22))
+                .foregroundStyle(Color.dwTealBright)
+            Text("What next?")
+                .font(.system(.title3, weight: .bold))
+            Text("Is \(model.walk.dogName) ready to go on?")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 2)
+            Button {
+                model.choose(.keepWalking, for: reactionID)
+            } label: {
+                Label("Keep walking", systemImage: "arrow.triangle.merge")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.dwTeal))
+            }
+            .buttonStyle(.plain)
+            Button {
+                model.choose(.headHome, for: reactionID)
+            } label: {
+                Label("Head home", systemImage: "house.fill")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.dwWatchGray))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - You're home
+
+struct ArrivedHomeView: View {
+    @Environment(WatchWalkModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "house.fill")
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(Color.dwTealBright)
+                .shadow(color: Color.dwTealBright.opacity(0.5), radius: 8)
+            Text("You're home")
+                .font(.system(.title3, weight: .bold))
+            Text("Nice job staying calm with \(model.walk.dogName).")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 4)
+            Button(action: model.endWalk) {
+                Text("End walk")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.dwTeal))
+            }
+            .buttonStyle(.plain)
+            Button("Not yet", action: model.notHomeYet)
+                .buttonStyle(.plain)
+                .font(.footnote)
+                .foregroundStyle(Color.dwTealBright)
+        }
+        .padding(.horizontal, 4)
+        .background(alignment: .top) {
+            RadialGradient(colors: [Color.dwTeal.opacity(0.45), .clear], center: .top, startRadius: 0, endRadius: 140)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
         }
     }
 }
