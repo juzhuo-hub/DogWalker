@@ -82,11 +82,13 @@ enum SampleData {
     ], streetPath: RoutePaths.clarkParkLoop)
 
     /// A second saved route (about 0.9 mi) that goes right past the Baltimore Ave & 43rd St
-    /// hotspot: east on Baltimore Ave, north on 43rd St, west on Spruce St, south on 45th St.
-    /// Used to test and demo the hotspot warning (Simulation/BaltimoreAveLoop.gpx walks it).
+    /// hotspot. It starts on Baltimore Ave at 44th St, about a minute before the hotspot, so
+    /// the warning shows up within a minute or so of tapping Start (handy for demos), then
+    /// goes north on 43rd St, west on Spruce St, south on 45th St and back along Baltimore Ave.
+    /// Simulation/BaltimoreAveLoop.gpx walks it.
     static let baltimoreAveLoop = RoutePlan(name: "Baltimore Ave Loop", minutes: 19, corners: [
-        baltimoreAnd45th, baltimoreAnd44th, baltimoreAnd43rd, spruceAnd43rd, spruceAnd44th,
-        spruceAnd45th, baltimoreAnd45th,
+        baltimoreAnd44th, baltimoreAnd43rd, spruceAnd43rd, spruceAnd44th, spruceAnd45th,
+        baltimoreAnd45th, baltimoreAnd44th,
     ], streetPath: RoutePaths.baltimoreAveLoop)
 
     /// Routes the user has saved, shown on Home under the suggested walk.

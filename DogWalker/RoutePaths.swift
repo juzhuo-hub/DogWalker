@@ -72,19 +72,14 @@ enum RoutePaths {
         Coordinate(latitude: 39.948791, longitude: -75.213091),
     ]
 
-    /// Baltimore Ave Loop, 0.90 mi: from S 45th St & Baltimore Ave, east on Baltimore Ave
-    /// (partly on the Clark Park path beside it) to 43rd St, north on 43rd St, west on
-    /// Spruce St, south on 45th St and back. Passes about 2 m from the Baltimore Ave &
-    /// 43rd St hotspot (and 146 m from Pine St & 42nd St), so it is the route for testing
-    /// the hotspot warning. Simulation/BaltimoreAveLoop.gpx follows the same points.
+    /// Baltimore Ave Loop, 0.89 mi: starts on Baltimore Ave at 44th St, about a minute's
+    /// walk (170 m) before the Baltimore Ave & 43rd St hotspot, so the hotspot warning shows
+    /// up quickly in a demo. East on Baltimore Ave (partly on the Clark Park path beside it)
+    /// to 43rd St, north on 43rd St, west on Spruce St, south on 45th St, then east on
+    /// Baltimore Ave back to the start. Passes about 2 m from the hotspot (and 146 m from
+    /// Pine St & 42nd St). Simulation/BaltimoreAveLoop.gpx follows the same points.
     static let baltimoreAveLoop: [Coordinate] = [
-        Coordinate(latitude: 39.948791, longitude: -75.213091),
-        Coordinate(latitude: 39.948862, longitude: -75.212979),
-        Coordinate(latitude: 39.948884, longitude: -75.213006),
-        Coordinate(latitude: 39.948905, longitude: -75.213034),
-        Coordinate(latitude: 39.949057, longitude: -75.213071),
-        Coordinate(latitude: 39.949063, longitude: -75.213016),
-        Coordinate(latitude: 39.949250, longitude: -75.211218),
+        Coordinate(latitude: 39.949207, longitude: -75.211171),
         Coordinate(latitude: 39.949060, longitude: -75.211008),
         Coordinate(latitude: 39.949070, longitude: -75.210663),
         Coordinate(latitude: 39.949070, longitude: -75.210318),
@@ -112,6 +107,12 @@ enum RoutePaths {
         Coordinate(latitude: 39.949051, longitude: -75.213070),
         Coordinate(latitude: 39.948905, longitude: -75.213034),
         Coordinate(latitude: 39.948862, longitude: -75.212979),
-        Coordinate(latitude: 39.948791, longitude: -75.213091),
+        Coordinate(latitude: 39.948862, longitude: -75.212979),
+        Coordinate(latitude: 39.948884, longitude: -75.213006),
+        Coordinate(latitude: 39.948905, longitude: -75.213034),
+        Coordinate(latitude: 39.949057, longitude: -75.213071),
+        Coordinate(latitude: 39.949063, longitude: -75.213016),
+        Coordinate(latitude: 39.949250, longitude: -75.211218),
+        Coordinate(latitude: 39.949207, longitude: -75.211171),
     ]
 }
