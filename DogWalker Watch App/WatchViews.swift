@@ -6,8 +6,10 @@
 //
 //  The watch screens, matching the Figma watch designs:
 //  idle ("Start a walk on your phone"), the walk screen (big bright-orange
-//  "Reacted", amber "Close call"), "Move away from trigger", "What triggered Luna?",
-//  "Trigger saved", and the close-call confirmation.
+//  "Reacted", amber "Close call"), "Move away from trigger" with a big arrow
+//  for the next turn of the calmer way home ("Turn right on 43rd St", "in 80 ft"),
+//  "What triggered Luna?", "Trigger saved", the close-call confirmation, and
+//  the "Hotspot ahead" warning.
 //
 
 import SwiftUI
@@ -43,6 +45,7 @@ struct WatchRootView: View {
                             Text(start, style: .timer)
                                 .monospacedDigit()
                                 .foregroundStyle(.white)
+                                .fixedSize()   // walks past 10 min showed "31…" without this
                         }
                     }
                 }
@@ -63,6 +66,8 @@ struct WatchRootView: View {
         case .closeCallLogged:
             ConfirmationView(title: "Close call logged", message: "Nice work keeping \(model.walk.dogName) calm.",
                              color: .dwCloseCall)
+        case .hotspotWarning(let warning):
+            HotspotWarningView(warning: warning)
         }
     }
 }
@@ -94,6 +99,10 @@ struct WalkButtonsView: View {
 
     var body: some View {
         VStack(spacing: 6) {
+            // After a reaction, the next turn home stays in view above the buttons.
+            if let guidance = model.walk.guidance {
+                NextTurnStrip(guidance: guidance)
+            }
             Button(action: model.reacted) {
                 // The square frame keeps the word inside the circle on every watch size.
                 Circle()
@@ -104,8 +113,8 @@ struct WalkButtonsView: View {
                             .font(.system(size: 26, weight: .bold, design: .rounded))
                             .foregroundStyle(.white)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.6)
-                            .padding(.horizontal, 10)
+                            .minimumScaleFactor(0.45)
+                            .padding(.horizontal, 8)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Circle())
@@ -124,9 +133,12 @@ struct WalkButtonsView: View {
             }
             .buttonStyle(.plain)
 
-            Text("Pinch to log")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            // Hidden while the next-turn strip is showing, to keep Reacted big.
+            if model.walk.guidance == nil {
+                Text("Pinch to log")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.horizontal, 4)
     }
@@ -139,25 +151,28 @@ struct MoveAwayView: View {
     let reactionID: UUID
 
     var body: some View {
-        VStack(spacing: 4) {
-            // Placeholder arrow; real turn-by-turn directions come later.
-            Image(systemName: "arrow.uturn.backward")
-                .font(.system(size: 34, weight: .bold))
-                .foregroundStyle(Color.dwTealBright)
+        VStack(spacing: 2) {
+            arrow
+                .frame(height: 50)
             Text("MOVE AWAY FROM TRIGGER")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.dwTealBright)
-            Text("Calmly turn away")
+                .padding(.top, 2)
+            Text(model.walk.guidance?.title ?? (model.escapeFinished ? "You're clear" : "Calmly turn away"))
                 .font(.system(.title3, weight: .bold))
                 .multilineTextAlignment(.center)
-            Text("Give \(model.walk.dogName) some space")
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+                .contentTransition(.opacity)
+            Text(model.walk.guidance?.detail ?? (model.escapeFinished ? "Tap when \(model.walk.dogName) is calm" : "Finding a calmer way…"))
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+                .monospacedDigit()
             Spacer(minLength: 4)
             Button {
                 model.momentPassed(reactionID)
             } label: {
-                Text("Moment passed")
+                Text("Moment Passed")
                     .font(.headline)
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity)
@@ -167,6 +182,99 @@ struct MoveAwayView: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 4)
+        // Soft teal glow behind the arrow, like the Figma watch screen.
+        .background(alignment: .top) {
+            RadialGradient(colors: [Color.dwTeal.opacity(0.45), .clear], center: .top, startRadius: 0, endRadius: 140)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
+        .animation(.easeInOut(duration: 0.3), value: model.walk.guidance)
+    }
+
+    private var arrow: some View {
+        Image(systemName: model.walk.guidance?.symbol ?? (model.escapeFinished ? "checkmark" : "arrow.uturn.down"))
+            .font(.system(size: 44, weight: .bold))
+            .foregroundStyle(Color.dwTealBright)
+            .rotationEffect(.degrees(model.walk.guidance?.rotation ?? 0))
+            .shadow(color: Color.dwTealBright.opacity(0.5), radius: 8)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Small "next turn" line on the walk screen while heading home after a reaction.
+struct NextTurnStrip: View {
+    let guidance: Guidance
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: guidance.symbol)
+                .font(.system(size: 13, weight: .bold))
+                .rotationEffect(.degrees(guidance.rotation))
+                .foregroundStyle(Color.dwTealBright)
+            Text(guidance.title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 2)
+            Text(guidance.detail)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Color.dwTeal.opacity(0.25)))
+    }
+}
+
+// MARK: - Hotspot warning
+
+struct HotspotWarningView: View {
+    @Environment(WatchWalkModel.self) private var model
+    let warning: HotspotWarning
+
+    var body: some View {
+        VStack(spacing: 3) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(Color.dwReacted)
+            Text("HOTSPOT AHEAD")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(Color.dwReacted)
+            Text(warning.name)
+                .font(.system(.headline, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.7)
+            Text("\(warning.reactionCount) reaction\(warning.reactionCount == 1 ? "" : "s") here")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if let trigger = warning.usualTrigger {
+                Text(trigger)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color.dwCloseCall)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.dwCloseCall.opacity(0.18)))
+            }
+            Spacer(minLength: 4)
+            Button(action: model.dismissWarning) {
+                Text("Got it")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.dwTeal))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 4)
+        .background(alignment: .top) {
+            RadialGradient(colors: [Color.dwReacted.opacity(0.35), .clear], center: .top, startRadius: 0, endRadius: 130)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
     }
 }
 

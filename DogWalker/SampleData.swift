@@ -81,6 +81,17 @@ enum SampleData {
         baltimoreAnd45th, clarkParkSouth, clarkParkMiddle, clarkParkWest, baltimoreAnd45th,
     ], streetPath: RoutePaths.clarkParkLoop)
 
+    /// A second saved route (about 0.9 mi) that goes right past the Baltimore Ave & 43rd St
+    /// hotspot: east on Baltimore Ave, north on 43rd St, west on Spruce St, south on 45th St.
+    /// Used to test and demo the hotspot warning (Simulation/BaltimoreAveLoop.gpx walks it).
+    static let baltimoreAveLoop = RoutePlan(name: "Baltimore Ave Loop", minutes: 19, corners: [
+        baltimoreAnd45th, baltimoreAnd44th, baltimoreAnd43rd, spruceAnd43rd, spruceAnd44th,
+        spruceAnd45th, baltimoreAnd45th,
+    ], streetPath: RoutePaths.baltimoreAveLoop)
+
+    /// Routes the user has saved, shown on Home under the suggested walk.
+    static let savedRoutes: [RoutePlan] = [baltimoreAveLoop]
+
     /// Luna's old evening route (about 1.4 mi). It goes right past both hotspots,
     /// which is where most of her reactions happened.
     static let spruceHillLoop = RoutePlan(name: "Spruce Hill Loop", minutes: 31, corners: [

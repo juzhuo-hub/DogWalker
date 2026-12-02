@@ -12,11 +12,76 @@
 
 import Foundation
 
-/// Phone → watch: is a walk going on right now?
+/// Phone → watch: "you're getting close to a hotspot".
+nonisolated struct HotspotWarning: Equatable, Sendable {
+    /// Different for every warning, so the watch shows each one only once.
+    var id: String
+    var name: String           // "Baltimore Ave & 43rd St"
+    var reactionCount: Int     // reactions that happened there
+    var usualTrigger: String?  // "Dogs usually" (nil if no trigger is known)
+    var time: Date
+
+    var dictionary: [String: Any] {
+        var dict: [String: Any] = ["id": id, "name": name, "count": reactionCount,
+                                   "time": time.timeIntervalSince1970]
+        if let usualTrigger { dict["trigger"] = usualTrigger }
+        return dict
+    }
+
+    init(id: String, name: String, reactionCount: Int, usualTrigger: String?, time: Date) {
+        self.id = id
+        self.name = name
+        self.reactionCount = reactionCount
+        self.usualTrigger = usualTrigger
+        self.time = time
+    }
+
+    init?(dictionary: [String: Any]?) {
+        guard let dictionary, let id = dictionary["id"] as? String, let name = dictionary["name"] as? String,
+              let count = dictionary["count"] as? Int, let time = dictionary["time"] as? Double else { return nil }
+        self.init(id: id, name: name, reactionCount: count, usualTrigger: dictionary["trigger"] as? String,
+                  time: Date(timeIntervalSince1970: time))
+    }
+}
+
+/// Phone → watch: the next step of the calmer way home, shown as a big arrow.
+nonisolated struct Guidance: Equatable, Sendable {
+    /// SF Symbol for the arrow, e.g. "arrow.right".
+    var symbol: String
+    /// Extra rotation for the arrow in degrees (used by the "walk away" fallback arrow).
+    var rotation: Double
+    var title: String      // "Turn right on 43rd St"
+    var detail: String     // "in 80 ft"
+
+    var dictionary: [String: Any] {
+        ["symbol": symbol, "rotation": rotation, "title": title, "detail": detail]
+    }
+
+    init(symbol: String, rotation: Double = 0, title: String, detail: String) {
+        self.symbol = symbol
+        self.rotation = rotation
+        self.title = title
+        self.detail = detail
+    }
+
+    init?(dictionary: [String: Any]?) {
+        guard let dictionary, let symbol = dictionary["symbol"] as? String,
+              let title = dictionary["title"] as? String else { return nil }
+        self.init(symbol: symbol, rotation: dictionary["rotation"] as? Double ?? 0, title: title,
+                  detail: dictionary["detail"] as? String ?? "")
+    }
+}
+
+/// Phone → watch: is a walk going on right now? Also carries the latest hotspot
+/// warning and the next turn of the calmer way home, so they reach the watch the
+/// same reliable ways the walk state does (instant message, saved context, and
+/// the watch's check-in every 5 seconds).
 nonisolated struct WalkState: Equatable, Sendable {
     var isActive: Bool
     var startTime: Date?
     var dogName: String
+    var warning: HotspotWarning? = nil
+    var guidance: Guidance? = nil
 
     static let inactive = WalkState(isActive: false, startTime: nil, dogName: "Luna")
 
@@ -32,13 +97,18 @@ nonisolated struct WalkState: Equatable, Sendable {
             "sentAt": Date().timeIntervalSince1970,
         ]
         if let startTime { dict["startTime"] = startTime.timeIntervalSince1970 }
+        if let warning { dict["warning"] = warning.dictionary }
+        if let guidance { dict["guidance"] = guidance.dictionary }
         return dict
     }
 
-    init(isActive: Bool, startTime: Date?, dogName: String) {
+    init(isActive: Bool, startTime: Date?, dogName: String,
+         warning: HotspotWarning? = nil, guidance: Guidance? = nil) {
         self.isActive = isActive
         self.startTime = startTime
         self.dogName = dogName
+        self.warning = warning
+        self.guidance = guidance
     }
 
     init?(dictionary: [String: Any]) {
@@ -47,6 +117,8 @@ nonisolated struct WalkState: Equatable, Sendable {
         self.isActive = isActive
         self.startTime = (dictionary["startTime"] as? Double).map(Date.init(timeIntervalSince1970:))
         self.dogName = dictionary["dogName"] as? String ?? "Luna"
+        self.warning = HotspotWarning(dictionary: dictionary["warning"] as? [String: Any])
+        self.guidance = Guidance(dictionary: dictionary["guidance"] as? [String: Any])
     }
 }
 

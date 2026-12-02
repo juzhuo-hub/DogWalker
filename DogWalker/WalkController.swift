@@ -10,7 +10,10 @@
 //    skipping readings that can't be real (see `addReading`),
 //  - saves reactions and close calls sent from the watch, at the phone's
 //    location at that moment, and fills in the trigger when the watch picks one,
-//  - tidies up a walk that was left open because the app was closed mid-walk.
+//  - tidies up a walk that was left open because the app was closed mid-walk,
+//  - warns (phone banner + watch) when the walk nears a hotspot, once per hotspot,
+//  - after "Reacted", finds a calmer way home (EscapeRoute.swift) and keeps the
+//    watch's arrow pointing at the next turn as the walker moves.
 //
 
 import Foundation
@@ -55,6 +58,26 @@ final class WalkController {
     /// Reactions and close calls logged on this walk, newest last (drawn as dots on the map).
     private(set) var reactions: [Reaction] = []
 
+    /// The hotspot we just warned about (shown as a banner on the phone), if any.
+    private(set) var hotspotWarning: HotspotAlert?
+
+    /// The calmer way home after a reaction.
+    struct Escape {
+        /// Where the reaction happened, and its place name ("Baltimore Ave & 43rd St").
+        let reaction: Coordinate
+        let placeName: String
+        /// Apple Maps path home; nil while it's being worked out, or if directions failed.
+        var route: EscapeRoute?
+        /// True if Apple Maps couldn't give directions (the watch shows a "walk away" arrow).
+        var directionsFailed = false
+        /// Progress along `route`, in meters.
+        var along = 0.0
+        /// What the watch shows right now.
+        var guidance: Guidance?
+    }
+    /// Set from a "Reacted" until the walker gets home (or the walk ends).
+    private(set) var escape: Escape?
+
     var isActive: Bool { walk != nil }
     var startTime: Date? { walk?.startTime }
     var distanceMiles: Double { distanceMeters / 1609.344 }
@@ -73,6 +96,24 @@ final class WalkController {
     /// Readings that disagree with `lastGood` but agree with each other (a possible new place).
     @ObservationIgnored private var otherPlace: (first: TrailPoint, last: TrailPoint, count: Int)?
     @ObservationIgnored private var lastProgressSave = Date.distantPast
+
+    // Hotspot warnings
+    /// Hotspots worth a warning (see HotspotAlerts.swift), worked out when the walk starts.
+    @ObservationIgnored private var alerts: [HotspotAlert] = []
+    /// Names of the hotspots already warned about on this walk (each one warns only once).
+    @ObservationIgnored private var warnedHotspots: Set<String> = []
+    /// The warning sent to the watch, and when (it's sent for a minute, then dropped).
+    @ObservationIgnored private var watchWarning: HotspotWarning?
+    @ObservationIgnored private var bannerShownAt = Date.distantPast
+    /// How long the phone banner stays up.
+    static let bannerSeconds = 20.0
+
+    // Escape route
+    @ObservationIgnored private var planning: Task<Void, Never>?
+    @ObservationIgnored private var readingsOffRoute = 0
+    @ObservationIgnored private var lastPlanned = Date.distantPast
+    /// What the watch was last told, so we only send when something changed.
+    @ObservationIgnored private var lastSentState: WalkState?
 
     init(context: ModelContext, connectivity: PhoneConnectivity) {
         self.context = context
@@ -110,8 +151,14 @@ final class WalkController {
         skippedFirstReading = false
         lastGood = nil
         otherPlace = nil
+        warnedHotspots = []
+        watchWarning = nil
+        hotspotWarning = nil
+        planning?.cancel()
+        escape = nil
+        refreshAlerts()
         tracker.start()
-        connectivity.send(WalkState(isActive: true, startTime: now, dogName: dogName))
+        sendStateToWatch()
     }
 
     /// Saves the finished walk.
@@ -127,7 +174,25 @@ final class WalkController {
 
         self.walk = nil
         currentLocation = nil
-        connectivity.send(WalkState(isActive: false, startTime: nil, dogName: dogName))
+        planning?.cancel()
+        escape = nil
+        hotspotWarning = nil
+        watchWarning = nil
+        sendStateToWatch()
+    }
+
+    /// Tells the watch the walk state, with the latest hotspot warning and next turn.
+    /// Only sends when something changed (location readings come every second or two).
+    private func sendStateToWatch() {
+        if let warning = watchWarning, Date.now.timeIntervalSince(warning.time) > 60 {
+            watchWarning = nil   // old news: the watch has had a minute to get it
+        }
+        let state = WalkState(isActive: walk != nil, startTime: walk?.startTime, dogName: dogName,
+                              warning: walk == nil ? nil : watchWarning,
+                              guidance: walk == nil ? nil : escape?.guidance)
+        guard state != lastSentState else { return }
+        lastSentState = state
+        connectivity.send(state)
     }
 
     /// Copies the time, distance and path so far into the saved walk.
@@ -242,6 +307,119 @@ final class WalkController {
         if let walk, Date.now.timeIntervalSince(lastProgressSave) > 30 {
             saveProgress(of: walk)
         }
+
+        checkHotspots(near: point.coordinate)
+        followEscape(at: point.coordinate)
+        sendStateToWatch()
+    }
+
+    /// The compass direction we've been walking (degrees), from the last ~15 m of the path.
+    private var heading: Double? {
+        guard let last = trail.last else { return nil }
+        for earlier in trail.reversed() where last.time.timeIntervalSince(earlier.time) <= 60 {
+            if Geo.meters(earlier.coordinate, last.coordinate) >= 15 {
+                return Geo.bearing(from: earlier.coordinate, to: last.coordinate)
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Hotspot warnings
+
+    /// Works out which hotspots deserve a warning (from saved hotspots and reactions).
+    private func refreshAlerts() {
+        let hotspots = (try? context.fetch(FetchDescriptor<Hotspot>())) ?? []
+        let reactions = (try? context.fetch(FetchDescriptor<Reaction>())) ?? []
+        alerts = HotspotAlert.alerts(for: hotspots, reactions: reactions)
+        log.info("Hotspots that will warn: \(self.alerts.map { "\($0.name) (\($0.reactionCount), \($0.usualTrigger ?? "no trigger"))" }.joined(separator: "; "), privacy: .public)")
+    }
+
+    /// Warns (once per hotspot per walk) when the walker comes within 75 m of a hotspot.
+    private func checkHotspots(near location: Coordinate) {
+        // Take the phone banner down after a while, or once we've walked well past.
+        if let shown = hotspotWarning,
+           Date.now.timeIntervalSince(bannerShownAt) > Self.bannerSeconds
+            || Geo.meters(shown.location, location) > HotspotAlert.warningDistance * 2 {
+            hotspotWarning = nil
+        }
+        for alert in alerts where !warnedHotspots.contains(alert.name) {
+            let distance = Geo.meters(alert.location, location)
+            guard distance <= HotspotAlert.warningDistance else { continue }
+            warnedHotspots.insert(alert.name)
+            hotspotWarning = alert
+            bannerShownAt = .now
+            watchWarning = HotspotWarning(id: UUID().uuidString, name: alert.name, reactionCount: alert.reactionCount,
+                                          usualTrigger: alert.usualTrigger, time: .now)
+            log.info("Hotspot warning: \(alert.name, privacy: .public), \(Int(distance)) m away")
+        }
+    }
+
+    /// The "×" on the phone banner.
+    func dismissHotspotWarning() {
+        hotspotWarning = nil
+    }
+
+    // MARK: - Calmer way home
+
+    /// After a "Reacted": find a way away from the reaction spot, clear of hotspots, then home.
+    private func startEscape(from reaction: Coordinate, placeName: String) {
+        escape = Escape(reaction: reaction, placeName: placeName)
+        escape?.guidance = EscapeRoute.fallbackGuidance(at: currentLocation ?? reaction, reaction: reaction, heading: heading)
+        sendStateToWatch()
+        plan()
+    }
+
+    /// Asks Apple Maps for the escape route, from where the walker is now.
+    private func plan() {
+        guard let escape else { return }
+        let start = currentLocation ?? escape.reaction
+        let home = route.path.first ?? SampleData.baltimoreAnd45th.coordinate
+        let hotspots = alerts.map(\.location)
+        let heading = self.heading
+        lastPlanned = .now
+        readingsOffRoute = 0
+        planning?.cancel()
+        planning = Task { [weak self] in
+            let found = await EscapePlanner.plan(from: start, reaction: escape.reaction, heading: heading,
+                                                 home: home, hotspots: hotspots)
+            guard let self, !Task.isCancelled, self.escape?.reaction == escape.reaction else { return }
+            self.escape?.route = found
+            self.escape?.directionsFailed = found == nil
+            self.escape?.along = 0
+            if let location = self.currentLocation { self.followEscape(at: location) }
+            self.sendStateToWatch()
+        }
+    }
+
+    /// Moves the watch's arrow along as the walker follows the escape route.
+    private func followEscape(at location: Coordinate) {
+        guard var current = escape else { return }
+        guard let route = current.route else {
+            // Still planning, or no directions: point away from the reaction.
+            current.guidance = EscapeRoute.fallbackGuidance(at: location, reaction: current.reaction, heading: heading)
+            if current.directionsFailed, Geo.meters(current.reaction, location) > 200 {
+                log.info("Well away from the reaction; arrow done")
+                escape = nil
+                return
+            }
+            escape = current
+            return
+        }
+        let (along, offBy) = route.progress(at: location, after: current.along)
+        if route.length - along < 20 || Geo.meters(location, route.path.last!) < 20 {
+            log.info("Home: escape route done")
+            escape = nil
+            return
+        }
+        // Wandered off the path for a while: work out a new way from here.
+        readingsOffRoute = offBy > 40 ? readingsOffRoute + 1 : 0
+        if readingsOffRoute >= 3, Date.now.timeIntervalSince(lastPlanned) > 30 {
+            log.info("Off the escape route by \(Int(offBy)) m; finding a new way")
+            plan()
+        }
+        current.along = max(current.along, along)
+        current.guidance = route.guidance(atAlong: current.along)
+        escape = current
     }
 
     /// Where the phone was at a given time on the current walk (from good readings only).
@@ -295,6 +473,10 @@ final class WalkController {
 
         if targetWalk === walk {
             reactions.append(reaction)
+            refreshAlerts()   // a new reaction can turn a place into a hotspot worth warning about
+            if kind == .reacted, Date.now.timeIntervalSince(time) < 120 {
+                startEscape(from: location, placeName: reaction.placeName)
+            }
         }
         log.info("Saved \(kind.rawValue, privacy: .public) at \(location.latitude), \(location.longitude) (\(reaction.placeName, privacy: .public))")
     }

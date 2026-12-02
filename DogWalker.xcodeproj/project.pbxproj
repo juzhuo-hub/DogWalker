@@ -36,6 +36,7 @@
 
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F6071829304A5B /* ClarkParkLoop.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = ClarkParkLoop.gpx; sourceTree = "<group>"; };
+		A1B2C3D4E5F6071829304A5D /* BaltimoreAveLoop.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = BaltimoreAveLoop.gpx; sourceTree = "<group>"; };
 		FEFFB93D30BE699100005481 /* DogWalker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DogWalker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FEFFB94A30BE699200005481 /* DogWalker Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "DogWalker Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -75,6 +76,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6071829304A5B /* ClarkParkLoop.gpx */,
+				A1B2C3D4E5F6071829304A5D /* BaltimoreAveLoop.gpx */,
 			);
 			path = Simulation;
 			sourceTree = "<group>";

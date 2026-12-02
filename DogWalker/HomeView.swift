@@ -7,7 +7,8 @@
 //  The Home tab, matching the Figma home screen: greeting, Luna's photo,
 //  today's suggested walk on a real Apple Map, this week's stats
 //  (calculated from saved data), and the "Start walk" button, which opens
-//  the Walk screen (WalkView).
+//  the Walk screen (WalkView). Below that, the user's other saved routes,
+//  each with its own Start button.
 //
 
 import SwiftUI
@@ -37,6 +38,7 @@ struct HomeView: View {
                     walkController.start(route: suggestedRoute)   // RootView then shows the Walk screen
                 }
                 .buttonStyle(.dwPrimary)
+                savedRoutes
             }
             .padding(20)
         }
@@ -75,6 +77,22 @@ struct HomeView: View {
         case 4..<12: return "Good morning"
         case 12..<17: return "Good afternoon"
         default: return "Good evening"
+        }
+    }
+
+    // MARK: Saved routes
+
+    private var savedRoutes: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Saved routes")
+                .font(DWFont.headline)
+                .foregroundStyle(Color.dwTextPrimary)
+                .padding(.top, 8)
+            ForEach(SampleData.savedRoutes, id: \.name) { route in
+                SavedRouteRow(route: route, hotspots: hotspots) {
+                    walkController.start(route: route)
+                }
+            }
         }
     }
 
@@ -153,6 +171,52 @@ struct SuggestedWalkCard: View {
             }
         }
         .foregroundStyle(Color.dwTextPrimary)
+        .dwCard()
+    }
+}
+
+// MARK: - Saved route row
+
+/// One saved route: name, length, how many hotspots it passes, and a Start button.
+struct SavedRouteRow: View {
+    let route: SampleData.RoutePlan
+    let hotspots: [Hotspot]
+    let onStart: () -> Void
+
+    /// A route "passes" a hotspot if it comes within this many meters of it.
+    private let passDistance = 100.0
+
+    private var passedCount: Int {
+        hotspots.filter { route.path.closestDistance(to: $0.location) <= passDistance }.count
+    }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            RouteMap(route: route.path, hotspots: hotspots)
+                .frame(width: 72, height: 72)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .allowsHitTesting(false)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(route.name)
+                    .font(DWFont.headline)
+                    .foregroundStyle(Color.dwTextPrimary)
+                Text("\(route.miles, specifier: "%.1f") mi · about \(route.minutes) min")
+                    .font(DWFont.caption)
+                    .foregroundStyle(Color.dwTextSecondary)
+                if passedCount > 0 {
+                    DWChip(text: "Passes \(passedCount) hotspot\(passedCount == 1 ? "" : "s")")
+                }
+            }
+            Spacer(minLength: 8)
+            Button("Start", action: onStart)
+                .font(DWFont.headline)
+                .foregroundStyle(Color.dwTeal)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(Color.dwTealLight, in: Capsule())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Start \(route.name)")
+        }
         .dwCard()
     }
 }

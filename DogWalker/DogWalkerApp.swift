@@ -36,6 +36,7 @@ struct DogWalkerApp: App {
         // Terminal shortcuts for testing (see DebugCommands.swift).
         let controller = walkController
         DebugCommands.register("startWalk") { controller.start(route: SampleData.clarkParkLoop) }
+        DebugCommands.register("startBaltimoreWalk") { controller.start(route: SampleData.baltimoreAveLoop) }
         DebugCommands.register("endWalk") { controller.end() }
         #endif
     }

@@ -8,7 +8,7 @@
 //  park paths on the map instead of cutting through blocks. Made once from
 //  Apple Maps walking directions (MKDirections, walking) between the route's
 //  turns, then saved here so the app needs no internet to draw them.
-//  Simulation/ClarkParkLoop.gpx follows the same points.
+//  The GPX files in Simulation/ follow the same points.
 //
 
 import Foundation
@@ -66,6 +66,49 @@ enum RoutePaths {
         Coordinate(latitude: 39.949060, longitude: -75.211008),
         Coordinate(latitude: 39.949257, longitude: -75.211222),
         Coordinate(latitude: 39.949254, longitude: -75.211252),
+        Coordinate(latitude: 39.949051, longitude: -75.213070),
+        Coordinate(latitude: 39.948905, longitude: -75.213034),
+        Coordinate(latitude: 39.948862, longitude: -75.212979),
+        Coordinate(latitude: 39.948791, longitude: -75.213091),
+    ]
+
+    /// Baltimore Ave Loop, 0.90 mi: from S 45th St & Baltimore Ave, east on Baltimore Ave
+    /// (partly on the Clark Park path beside it) to 43rd St, north on 43rd St, west on
+    /// Spruce St, south on 45th St and back. Passes about 2 m from the Baltimore Ave &
+    /// 43rd St hotspot (and 146 m from Pine St & 42nd St), so it is the route for testing
+    /// the hotspot warning. Simulation/BaltimoreAveLoop.gpx follows the same points.
+    static let baltimoreAveLoop: [Coordinate] = [
+        Coordinate(latitude: 39.948791, longitude: -75.213091),
+        Coordinate(latitude: 39.948862, longitude: -75.212979),
+        Coordinate(latitude: 39.948884, longitude: -75.213006),
+        Coordinate(latitude: 39.948905, longitude: -75.213034),
+        Coordinate(latitude: 39.949057, longitude: -75.213071),
+        Coordinate(latitude: 39.949063, longitude: -75.213016),
+        Coordinate(latitude: 39.949250, longitude: -75.211218),
+        Coordinate(latitude: 39.949060, longitude: -75.211008),
+        Coordinate(latitude: 39.949070, longitude: -75.210663),
+        Coordinate(latitude: 39.949070, longitude: -75.210318),
+        Coordinate(latitude: 39.949115, longitude: -75.210120),
+        Coordinate(latitude: 39.949161, longitude: -75.210015),
+        Coordinate(latitude: 39.949220, longitude: -75.209882),
+        Coordinate(latitude: 39.949232, longitude: -75.209709),
+        Coordinate(latitude: 39.949279, longitude: -75.209575),
+        Coordinate(latitude: 39.949326, longitude: -75.209440),
+        Coordinate(latitude: 39.949391, longitude: -75.209383),
+        Coordinate(latitude: 39.949569, longitude: -75.209240),
+        Coordinate(latitude: 39.950654, longitude: -75.209290),
+        Coordinate(latitude: 39.951327, longitude: -75.209329),
+        Coordinate(latitude: 39.952294, longitude: -75.209275),
+        Coordinate(latitude: 39.952513, longitude: -75.209253),
+        Coordinate(latitude: 39.952595, longitude: -75.209909),
+        Coordinate(latitude: 39.952875, longitude: -75.212179),
+        Coordinate(latitude: 39.952739, longitude: -75.212208),
+        Coordinate(latitude: 39.952078, longitude: -75.212347),
+        Coordinate(latitude: 39.950297, longitude: -75.212719),
+        Coordinate(latitude: 39.949435, longitude: -75.212910),
+        Coordinate(latitude: 39.949128, longitude: -75.212942),
+        Coordinate(latitude: 39.949075, longitude: -75.212909),
+        Coordinate(latitude: 39.949072, longitude: -75.212935),
         Coordinate(latitude: 39.949051, longitude: -75.213070),
         Coordinate(latitude: 39.948905, longitude: -75.213034),
         Coordinate(latitude: 39.948862, longitude: -75.212979),

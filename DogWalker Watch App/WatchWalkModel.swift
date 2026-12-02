@@ -8,6 +8,9 @@
 //    Walk screen → "Reacted" → Move away → What triggered Luna? → Trigger saved → Walk screen
 //    Walk screen → "Close call" → short confirmation → Walk screen
 //  Each tap vibrates the watch and is sent to the phone right away.
+//  The phone also tells us (inside the walk state):
+//    - a hotspot warning: buzz and show it (once per warning), then back to the walk,
+//    - the next turn of the calmer way home after "Reacted", shown as a big arrow.
 //
 
 import Foundation
@@ -23,6 +26,7 @@ final class WatchWalkModel {
         case pickTrigger(reactionID: UUID)
         case triggerSaved
         case closeCallLogged
+        case hotspotWarning(HotspotWarning)
     }
 
     /// The four trigger choices (must match the phone's Trigger names).
@@ -30,12 +34,16 @@ final class WatchWalkModel {
 
     private(set) var walk = WalkState.inactive
     var screen: Screen = .walk
+    /// True once the calmer way home is finished (arrived, or well away from the reaction).
+    private(set) var escapeFinished = false
 
     @ObservationIgnored private let connectivity = WatchConnectivityManager()
+    /// Warnings already shown, so the same one (which arrives several ways) shows once.
+    @ObservationIgnored private var shownWarnings: Set<String> = []
 
     init() {
         connectivity.onWalkState = { [weak self] state in
-            self?.walk = state
+            self?.update(state)
         }
         connectivity.activate()
 
@@ -64,7 +72,39 @@ final class WatchWalkModel {
             }
         }
         DebugCommands.register("skip") { [weak self] in self?.skipTrigger() }
+        DebugCommands.register("dismiss") { [weak self] in self?.dismissWarning() }
         #endif
+    }
+
+    private func update(_ state: WalkState) {
+        let previous = walk
+        walk = state
+
+        // A new hotspot warning: buzz, and show it unless the user is busy logging a reaction.
+        if let warning = state.warning, state.isActive, !shownWarnings.contains(warning.id),
+           Date.now.timeIntervalSince(warning.time) < 90 {
+            shownWarnings.insert(warning.id)
+            WKInterfaceDevice.current().play(.notification)
+            switch screen {
+            case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning:
+                show(.hotspotWarning(warning), thenReturnAfter: 15)
+            case .moveAway, .pickTrigger:
+                break
+            }
+        }
+
+        // Directions just ended: the walker made it home or is well clear.
+        if previous.guidance != nil, state.guidance == nil, state.isActive {
+            escapeFinished = true
+            WKInterfaceDevice.current().play(.success)
+        }
+
+        // The next turn changed: a light tap so the user glances at the arrow.
+        if let turn = state.guidance?.title, let before = previous.guidance?.title, turn != before {
+            WKInterfaceDevice.current().play(.click)
+        }
+
+        if !state.isActive, case .hotspotWarning = screen { screen = .walk }
     }
 
     /// Retry unsent taps and ask the phone whether a walk is going on.
@@ -77,6 +117,7 @@ final class WatchWalkModel {
 
     func reacted() {
         let id = UUID()
+        escapeFinished = false
         WKInterfaceDevice.current().play(.notification)   // strong buzz
         connectivity.send(.reaction(id: id, kind: "Reacted", time: .now))
         screen = .moveAway(reactionID: id)
@@ -102,6 +143,12 @@ final class WatchWalkModel {
 
     func skipTrigger() {
         screen = .walk   // the reaction stays saved on the phone with no trigger yet
+    }
+
+    // MARK: - Hotspot warning
+
+    func dismissWarning() {
+        if case .hotspotWarning = screen { screen = .walk }
     }
 
     /// Shows a confirmation screen, then goes back to the walk screen on its own.
