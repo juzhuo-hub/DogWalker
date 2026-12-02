@@ -10,9 +10,10 @@
 //  live reaction dots; the "Walking with Luna" timer/distance card; the
 //  "use your watch" card; and the "End walk" button.
 //  Near a hotspot, a "Hotspot ahead" banner drops in under the top card.
-//  After a reaction, the calmer way home is drawn on the map with a
-//  "Rerouting away from reaction" label, and the bottom card becomes
-//  "A calmer way home. Follow your watch."
+//  After a reaction, the calmer way home is drawn on the map (zoomed to show all
+//  of it), a "Rerouting away from reaction" label sits above the bottom card
+//  (off the map, so it never covers the path or the dot), and the bottom card
+//  becomes "A calmer way home. Follow your watch."
 //
 
 import SwiftUI
@@ -32,7 +33,8 @@ struct WalkView: View {
             WalkMap(route: walkController.route.path,
                     hotspots: HotspotRules.active(hotspots, reactions: allReactions),
                     userLocation: walkController.currentLocation, reactions: walkController.reactions,
-                    escapePath: walkController.escape?.route?.path)
+                    escapePath: walkController.escape?.route?.path,
+                    reactionSpot: walkController.escape?.reaction)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -44,8 +46,13 @@ struct WalkView: View {
                 }
                 Spacer()
                 if let escape = walkController.escape {
-                    EscapeCard(escape: escape, dogName: dogName)
-                        .transition(.opacity)
+                    VStack(alignment: .leading, spacing: 10) {
+                        if escape.route != nil {
+                            ReroutingLabel()
+                        }
+                        EscapeCard(escape: escape, dogName: dogName)
+                    }
+                    .transition(.opacity)
                 } else {
                     watchCard
                 }
@@ -69,6 +76,15 @@ struct WalkView: View {
                 Text("WALKING WITH \(dogName.uppercased())")
                     .font(DWFont.eyebrow)
                     .foregroundStyle(Color.dwTextSecondary)
+                if walkController.isDemo {
+                    Spacer()
+                    Text("DEMO \(Int(DemoWalker.speedMultiplier))x")
+                        .font(DWFont.eyebrow)
+                        .foregroundStyle(Color(hex: 0x1E6F65))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Color.dwTealLight, in: Capsule())
+                }
             }
             HStack(alignment: .firstTextBaseline) {
                 // Counts up from the start of the walk, e.g. 12:34.
@@ -237,10 +253,23 @@ struct EscapeCard: View {
 
     private var message: String {
         if escape.directionsFailed {
-            return "Couldn't get walking directions, so your watch points away from \(escape.placeName)."
+            return "Couldn't get walking directions, so your watch points away from \(escape.avoidName)."
         }
         if escape.route == nil { return "Finding a calmer way home…" }
-        return "Route adjusted to avoid \(escape.placeName)."
+        return "Route adjusted to avoid \(escape.avoidName)."
+    }
+}
+
+/// "Rerouting away from reaction", shown just above the calmer-way-home card.
+struct ReroutingLabel: View {
+    var body: some View {
+        Label("Rerouting away from reaction", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+            .font(.system(.footnote, weight: .semibold))
+            .foregroundStyle(Color(hex: 0x1E6F65))   // darker teal, readable on white
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(Capsule().fill(.white).shadow(color: .black.opacity(0.12), radius: 6, y: 2))
+            .allowsHitTesting(false)
     }
 }
 
@@ -255,8 +284,11 @@ struct WalkMap: View {
     let reactions: [Reaction]
     /// The calmer way home after a reaction (drawn on top, with the planned route faded).
     var escapePath: [Coordinate]? = nil
+    /// Where the reaction happened (kept in view while rerouting).
+    var reactionSpot: Coordinate? = nil
 
     @State private var position: MapCameraPosition = .automatic
+    @State private var size = CGSize(width: 402, height: 874)
 
     var body: some View {
         Map(position: $position) {
@@ -270,18 +302,6 @@ struct WalkMap: View {
                     .stroke(.white, style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
                 MapPolyline(coordinates: escapePath.map(\.clCoordinate))
                     .stroke(Color.dwTeal, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                // Floats just above the new path, so it doesn't cover it.
-                Annotation("", coordinate: Self.labelPoint(on: escapePath).clCoordinate, anchor: .bottom) {
-                    Text("Rerouting away from reaction")
-                        .font(.system(.footnote, weight: .semibold))
-                        .foregroundStyle(Color(hex: 0x1E6F65))   // darker teal, readable on white
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(.white).shadow(color: .black.opacity(0.12), radius: 6, y: 2))
-                        .padding(.bottom, 14)
-                        .allowsHitTesting(false)
-                }
-                .annotationTitles(.hidden)
             }
 
             ForEach(hotspots) { spot in
@@ -328,6 +348,7 @@ struct WalkMap: View {
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .mapControls { }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .onAppear {
             // Fit the route, with extra room at the top and bottom for the cards.
             var region = RouteMap.region(fitting: route + hotspots.map(\.location))
@@ -339,18 +360,37 @@ struct WalkMap: View {
         .onChange(of: escapePath?.count) { _, count in
             // Show the whole calmer way home when it appears.
             guard count != nil, let escapePath else { return }
-            var region = RouteMap.region(fitting: escapePath + (userLocation.map { [$0] } ?? []))
-            region.span.latitudeDelta = max(region.span.latitudeDelta * 2.2, 0.006)
-            region.span.longitudeDelta = max(region.span.longitudeDelta * 1.3, 0.004)
-            region.center.latitude -= region.span.latitudeDelta * 0.12
-            withAnimation(.easeInOut(duration: 0.6)) { position = .region(region) }
+            let points = escapePath + [userLocation, reactionSpot].compactMap { $0 }
+            withAnimation(.easeInOut(duration: 0.6)) {
+                position = .region(Self.regionShowingAll(points, mapSize: size))
+            }
         }
     }
 
-    /// Where the "Rerouting away from reaction" label goes: a little way along the new path.
-    static func labelPoint(on path: [Coordinate]) -> Coordinate {
-        let route = EscapeRoute(path: path, maneuvers: [])
-        return Geo.point(atAlong: min(120, route.length / 2), in: route)
+    /// A region that shows every point in the open stretch of map between the top card
+    /// and the bottom cards (which cover roughly the top 22% and bottom 45% of the screen).
+    static func regionShowingAll(_ points: [Coordinate], mapSize: CGSize) -> MKCoordinateRegion {
+        let (topCovered, bottomCovered) = (0.22, 0.45)
+        let openHeight = 1 - topCovered - bottomCovered
+        let lats = points.map(\.latitude), lons = points.map(\.longitude)
+        let (minLat, maxLat) = (lats.min() ?? 0, lats.max() ?? 0)
+        let (minLon, maxLon) = (lons.min() ?? 0, lons.max() ?? 0)
+        let metersPerDegreeLon = 111_320 * cos((minLat + maxLat) / 2 * .pi / 180)
+        // Meters the points take up, plus a margin so the ends aren't on the edge.
+        let tall = max((maxLat - minLat) * 111_320, 80) * 1.25
+        let wide = max((maxLon - minLon) * metersPerDegreeLon, 80) * 1.25
+        // Height of the whole map (in meters) needed so the points fit in the open stretch,
+        // both up-down and side to side (at the map's shape).
+        let aspect = mapSize.width > 0 ? mapSize.height / mapSize.width : 2.17
+        let mapTall = max(tall / openHeight, wide / 0.9 * aspect)
+        let latSpan = mapTall / 111_320
+        // Center the points in the open stretch, which sits above the map's middle.
+        let openMiddle = topCovered + openHeight / 2   // from the top, 0...1
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2 - (0.5 - openMiddle) * latSpan,
+                                            longitude: (minLon + maxLon) / 2)
+        return MKCoordinateRegion(center: center,
+                                  span: MKCoordinateSpan(latitudeDelta: latSpan,
+                                                         longitudeDelta: mapTall / aspect / metersPerDegreeLon))
     }
 
     /// Reactions within this many meters of each other share one map pin.

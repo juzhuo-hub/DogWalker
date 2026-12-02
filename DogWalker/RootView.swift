@@ -71,9 +71,11 @@ struct RootView: View {
 
 // MARK: - Profile
 
-/// Placeholder Profile tab. For now it links to the design system and data test screens.
+/// Placeholder Profile tab: the Demo mode switch, and links to the design system and data test screens.
 struct ProfileView: View {
     @Query private var profiles: [DogProfile]
+    @AppStorage(DemoWalker.enabledKey) private var demoMode = false
+    @AppStorage(DemoWalker.speedKey) private var demoSpeed = 1
 
     var body: some View {
         List {
@@ -89,6 +91,25 @@ struct ProfileView: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+
+            Section {
+                Toggle(isOn: $demoMode) {
+                    Label("Demo mode", systemImage: "figure.walk.motion")
+                }
+                if demoMode {
+                    Picker("Demo speed", selection: $demoSpeed) {
+                        Text("1x").tag(1)
+                        Text("2x").tag(2)
+                        Text("4x").tag(4)
+                    }
+                    .pickerStyle(.segmented)
+                }
+            } header: {
+                Text("Demo")
+            } footer: {
+                Text(demoMode ? "Start walk moves you along the route by itself (no GPS needed). After Reacted, it follows the calmer way home."
+                              : "Walks use your real location.")
             }
 
             Section("For the team") {

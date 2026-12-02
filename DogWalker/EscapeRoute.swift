@@ -9,8 +9,9 @@
 //    1. leads away from where the reaction happened (not onward in the
 //       direction we were walking, where the trigger probably is, and not
 //       back past the reaction spot later),
-//    2. stays clear of known hotspots,
-//    3. then heads home (where the walk started).
+//    2. never leads toward a known active hotspot (it may not get any closer
+//       to one than the walker already is, and stays well clear of the rest),
+//    3. then heads home.
 //  It tries walking straight home plus a few detours through nearby street
 //  corners, and keeps the best one. While walking it, `guidance(at:)` gives the
 //  next turn ("Turn right on 43rd St", "in 80 ft") for the watch's big arrow.
@@ -97,10 +98,9 @@ struct EscapeRoute {
 // MARK: - Planning
 
 enum EscapePlanner {
-    /// Hotspots closer than this to the escape path count against it.
-    static let hotspotClearance = 80.0
-    /// Detour corners must be at least this far from hotspots.
-    static let cornerClearance = 120.0
+    /// The escape path stays at least this far from every active hotspot, unless the
+    /// walker already starts closer (then it may only move away from that hotspot).
+    static let hotspotClearance = 250.0
 
     /// Finds a calmer way home, or nil if Apple Maps can't give walking directions.
     /// - Parameters:
@@ -114,8 +114,8 @@ enum EscapePlanner {
         // Detour corners: a block or a few away, not ahead of us, not near a hotspot.
         let corners = SampleData.allCorners.map(\.coordinate).filter { corner in
             let distance = Geo.meters(reaction, corner)
-            guard distance >= 150, distance <= 450 else { return false }
-            guard hotspots.allSatisfy({ Geo.meters($0, corner) >= cornerClearance }) else { return false }
+            guard distance >= 150, distance <= 500 else { return false }
+            guard !leadsTowardHotspot([start, corner], hotspots: hotspots) else { return false }
             if let heading, abs(Geo.signedTurn(from: heading, to: Geo.bearing(from: reaction, to: corner))) < 60 {
                 return false   // straight ahead, toward where the trigger probably is
             }
@@ -123,7 +123,7 @@ enum EscapePlanner {
         }
         .sorted { Geo.meters(reaction, $0) + Geo.meters($0, home) < Geo.meters(reaction, $1) + Geo.meters($1, home) }
         // (Kept to a few options: Apple Maps limits how many directions an app can ask for per minute.)
-        let candidates: [Coordinate?] = [nil] + corners.prefix(2).map { Optional($0) }
+        let candidates: [Coordinate?] = [nil] + corners.prefix(3).map { Optional($0) }
 
         // Ask Apple Maps for every option at once.
         let options = await withTaskGroup(of: (Coordinate?, [MKRoute]?).self) { group in
@@ -147,8 +147,13 @@ enum EscapePlanner {
         var best: (route: EscapeRoute, score: Double)?
         for option in options {
             let route = build(from: option.legs, heading: heading)
-            let score = self.score(route, reaction: reaction, heading: heading, hotspots: hotspots)
             let via = option.via.map { SampleData.placeName(near: $0) } ?? "straight home"
+            // A way that leads toward a hotspot is never offered, however short it is.
+            if leadsTowardHotspot(route.path, hotspots: hotspots) {
+                log.info("Escape option via \(via, privacy: .public) leads toward a hotspot; skipped")
+                continue
+            }
+            let score = self.score(route, reaction: reaction, heading: heading)
             log.info("Escape option via \(via, privacy: .public): \(Int(route.length)) m, score \(Int(score))")
             if best == nil || score < best!.score { best = (route, score) }
         }
@@ -160,14 +165,36 @@ enum EscapePlanner {
         return best?.route
     }
 
-    /// Shorter is better; leading toward the trigger, past hotspots, or back past the reaction is worse.
-    private static func score(_ route: EscapeRoute, reaction: Coordinate, heading: Double?, hotspots: [Coordinate]) -> Double {
-        var score = route.length
-        // Everything after the first 60 m (we start right next to the reaction, maybe at a hotspot).
-        let later = zip(route.path, route.cumulative).filter { $0.1 > 60 }.map(\.0)
-        for hotspot in hotspots where later.closestDistance(to: hotspot) < hotspotClearance {
-            score += 3000
+    /// True if walking `path` would bring the walker toward an active hotspot: closer than
+    /// `hotspotClearance` to one, or (if they already start that close) any closer than they are now.
+    static func leadsTowardHotspot(_ path: [Coordinate], hotspots: [Coordinate]) -> Bool {
+        guard let start = path.first else { return false }
+        return hotspots.contains { hotspot in
+            let now = Geo.meters(start, hotspot)
+            // A little slack for GPS and street corners, but never back past a hotspot we're at.
+            let limit = min(hotspotClearance, max(now - 20, now * 0.6))
+            return densified(path).contains { Geo.meters($0, hotspot) < limit }
         }
+    }
+
+    /// The path with extra points every ~10 m, so long straight stretches can't skip past a hotspot.
+    private static func densified(_ path: [Coordinate]) -> [Coordinate] {
+        guard path.count > 1 else { return path }
+        var points: [Coordinate] = [path[0]]
+        for i in path.indices.dropFirst() {
+            let steps = max(1, Int(Geo.meters(path[i - 1], path[i]) / 10))
+            for step in 1...steps {
+                let t = Double(step) / Double(steps)
+                points.append(Coordinate(latitude: path[i - 1].latitude + (path[i].latitude - path[i - 1].latitude) * t,
+                                         longitude: path[i - 1].longitude + (path[i].longitude - path[i - 1].longitude) * t))
+            }
+        }
+        return points
+    }
+
+    /// Shorter is better; leading toward the trigger or back past the reaction is worse.
+    private static func score(_ route: EscapeRoute, reaction: Coordinate, heading: Double?) -> Double {
+        var score = route.length
         // Coming back past the reaction spot later on.
         let muchLater = zip(route.path, route.cumulative).filter { $0.1 > 120 }.map(\.0)
         if muchLater.closestDistance(to: reaction) < 60 { score += 800 }

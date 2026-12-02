@@ -38,6 +38,13 @@ struct DogWalkerApp: App {
         DebugCommands.register("startWalk") { controller.start(route: SampleData.clarkParkLoop) }
         DebugCommands.register("startBaltimoreWalk") { controller.start(route: SampleData.baltimoreAveLoop) }
         DebugCommands.register("endWalk") { controller.end() }
+        DebugCommands.register("reacted") { controller.simulateWatchTap(.reacted) }
+        DebugCommands.register("closeCall") { controller.simulateWatchTap(.closeCall) }
+        DebugCommands.register("demoOn4x") {
+            UserDefaults.standard.set(true, forKey: DemoWalker.enabledKey)
+            UserDefaults.standard.set(4, forKey: DemoWalker.speedKey)
+        }
+        DebugCommands.register("demoOff") { UserDefaults.standard.set(false, forKey: DemoWalker.enabledKey) }
         let context = container.mainContext
         DebugCommands.register("reloadSampleData") { SampleData.reload(into: context) }
         #endif

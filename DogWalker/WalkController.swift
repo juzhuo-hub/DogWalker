@@ -13,7 +13,9 @@
 //  - tidies up a walk that was left open because the app was closed mid-walk,
 //  - warns (phone banner + watch) when the walk nears a hotspot, once per hotspot,
 //  - after "Reacted", finds a calmer way home (EscapeRoute.swift) and keeps the
-//    watch's arrow pointing at the next turn as the walker moves.
+//    watch's arrow pointing at the next turn as the walker moves,
+//  - in Demo mode (Profile), takes its location from DemoWalker.swift instead of
+//    GPS: same readings, same rules, so everything above works the same.
 //
 
 import Foundation
@@ -77,6 +79,12 @@ final class WalkController {
         var along = 0.0
         /// What the watch shows right now.
         var guidance: Guidance?
+
+        /// The place to say we're avoiding: "S 45th St & Baltimore Ave" (without "Near").
+        var avoidName: String {
+            if placeName.hasPrefix("Near ") { return String(placeName.dropFirst("Near ".count)) }
+            return placeName == "On the walk" ? "the reaction spot" : placeName
+        }
     }
     /// Set from a "Reacted" until the walker gets home (or the walk ends).
     private(set) var escape: Escape?
@@ -88,6 +96,10 @@ final class WalkController {
     @ObservationIgnored private let context: ModelContext
     @ObservationIgnored private let connectivity: PhoneConnectivity
     @ObservationIgnored private let tracker = LocationTracker()
+    /// Set while a Demo mode walk is going on (then `tracker` stays off).
+    @ObservationIgnored private var demo: DemoWalker?
+    /// True if this walk is a Demo mode walk.
+    var isDemo: Bool { demo != nil }
     /// Triggers that arrived before their reaction (can happen when messages were queued).
     @ObservationIgnored private var waitingTriggers: [UUID: Trigger] = [:]
     @ObservationIgnored private var skippedFirstReading = false
@@ -122,6 +134,7 @@ final class WalkController {
         self.context = context
         self.connectivity = connectivity
         tracker.onUpdate = { [weak self] reading in
+            guard self?.demo == nil else { return }   // demo walks ignore real GPS
             self?.addReading(reading)
         }
         connectivity.onEvent = { [weak self] event in
@@ -160,7 +173,15 @@ final class WalkController {
         planning?.cancel()
         escape = nil
         refreshAlerts()
-        tracker.start()
+        if DemoWalker.isEnabled {
+            let walker = DemoWalker()
+            walker.onUpdate = { [weak self] reading in self?.addReading(reading) }
+            demo = walker
+            walker.start(along: route.path, speedMultiplier: DemoWalker.speedMultiplier)
+            log.info("Demo walk at \(DemoWalker.speedMultiplier)x")
+        } else {
+            tracker.start()
+        }
         sendStateToWatch()
     }
 
@@ -168,6 +189,8 @@ final class WalkController {
     func end() {
         guard let walk else { return }
         tracker.stop()
+        demo?.stop()
+        demo = nil
         saveProgress(of: walk)
         walk.inProgress = false
         try? context.save()
@@ -374,6 +397,7 @@ final class WalkController {
     private func startEscape(from reaction: Coordinate, placeName: String) {
         escape = Escape(reaction: reaction, placeName: placeName)
         escape?.guidance = EscapeRoute.fallbackGuidance(at: currentLocation ?? reaction, reaction: reaction, heading: heading)
+        demo?.hold()   // the demo walker stops to calm the dog while the way home is worked out
         sendStateToWatch()
         plan()
     }
@@ -382,8 +406,8 @@ final class WalkController {
     private func plan() {
         guard let escape else { return }
         let start = currentLocation ?? escape.reaction
-        let home = route.path.first ?? SampleData.baltimoreAnd45th.coordinate
-        let hotspots = alerts.map(\.location)
+        let home = SampleData.home.coordinate
+        let hotspots = activeHotspots
         let heading = self.heading
         lastPlanned = .now
         readingsOffRoute = 0
@@ -395,9 +419,26 @@ final class WalkController {
             self.escape?.route = found
             self.escape?.directionsFailed = found == nil
             self.escape?.along = 0
+            // The demo walker takes the new way; with no directions it heads back the way it came.
+            if let found {
+                self.demo?.follow(found.path)
+            } else {
+                self.demo?.follow([start] + self.trail.reversed().map(\.coordinate))
+            }
             if let location = self.currentLocation { self.followEscape(at: location) }
             self.sendStateToWatch()
         }
+    }
+
+    /// Every hotspot that's still active (not only the ones worth a warning): the way home avoids them all.
+    private var activeHotspots: [Coordinate] {
+        let hotspots = (try? context.fetch(FetchDescriptor<Hotspot>())) ?? []
+        let reactions = (try? context.fetch(FetchDescriptor<Reaction>())) ?? []
+        var places = HotspotRules.active(hotspots, reactions: reactions).map(\.location)
+        for alert in alerts where !places.contains(where: { Geo.meters($0, alert.location) < 40 }) {
+            places.append(alert.location)
+        }
+        return places
     }
 
     /// Moves the watch's arrow along as the walker follows the escape route.
@@ -490,6 +531,13 @@ final class WalkController {
         log.info("Saved \(kind.rawValue, privacy: .public) at \(location.latitude), \(location.longitude) (\(reaction.placeName, privacy: .public))")
     }
 
+    #if DEBUG
+    /// Terminal shortcut (see DogWalkerApp.swift): acts as if the watch's button was tapped now.
+    func simulateWatchTap(_ kind: ReactionKind) {
+        handle(.reaction(id: UUID(), kind: kind.rawValue, time: .now))
+    }
+    #endif
+
     private func setTrigger(_ trigger: Trigger, forReaction id: UUID) {
         if let reaction = findReaction(id) {
             reaction.trigger = trigger
@@ -533,14 +581,43 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = kCLDistanceFilterNone
         manager.activityType = .fitness
+        // Never let iOS pause updates when we stand still (e.g. stopping to calm Luna after a
+        // reaction): once paused, iOS doesn't resume them by itself, so the walk froze.
+        manager.pausesLocationUpdatesAutomatically = false
+        // Keep updating with the phone locked in a pocket ("Put your phone away").
+        let modes = Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String] ?? []
+        if modes.contains("location") {
+            manager.allowsBackgroundLocationUpdates = true
+            manager.showsBackgroundLocationIndicator = true
+        }
     }
+
+    private var lastReading = Date.distantPast
+    private var watchdog: Task<Void, Never>?
 
     func start() {
         manager.requestWhenInUseAuthorization()   // asks the first time only
         manager.startUpdatingLocation()           // begins as soon as permission is given
+        lastReading = .now
+        // If readings stop coming for a while, restart Core Location.
+        watchdog?.cancel()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard let self, !Task.isCancelled else { return }
+                if Date.now.timeIntervalSince(self.lastReading) > 15 {
+                    log.info("No location for 15 s; restarting location updates")
+                    self.manager.stopUpdatingLocation()
+                    self.manager.startUpdatingLocation()
+                    self.lastReading = .now
+                }
+            }
+        }
     }
 
     func stop() {
+        watchdog?.cancel()
+        watchdog = nil
         manager.stopUpdatingLocation()
     }
 
@@ -550,8 +627,14 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
                     time: $0.timestamp, accuracy: $0.horizontalAccuracy)
         }
         Task { @MainActor in
+            self.lastReading = .now
             for reading in readings { self.onUpdate?(reading) }
         }
+    }
+
+    nonisolated func locationManagerDidPauseLocationUpdates(_ manager: CLLocationManager) {
+        // Shouldn't happen (automatic pausing is off), but if it does, start again right away.
+        Task { @MainActor in self.manager.startUpdatingLocation() }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {

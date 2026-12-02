@@ -59,6 +59,11 @@ enum SampleData {
     static let baltimoreAnd49th = Corner("S 49th St & Baltimore Ave", 39.9481, -75.2214)
     static let cedarPark        = Corner("Cedar Park", 39.9476, -75.2224)
 
+    /// Luna's home, where her walks start and end. (The Baltimore Ave Loop starts a block
+    /// east of it, at 44th St, only so demos reach the hotspot quickly.) The calmer way
+    /// home after a reaction leads here.
+    static let home = baltimoreAnd45th
+
     // MARK: - Routes
 
     struct RoutePlan {
