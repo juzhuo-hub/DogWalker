@@ -31,6 +31,13 @@ struct DogWalkerApp: App {
         let connectivity = PhoneConnectivity()
         walkController = WalkController(context: container.mainContext, connectivity: connectivity)
         connectivity.activate()   // after WalkController is listening, so no watch message is missed
+
+        #if DEBUG
+        // Terminal shortcuts for testing (see DebugCommands.swift).
+        let controller = walkController
+        DebugCommands.register("startWalk") { controller.start(route: SampleData.clarkParkLoop) }
+        DebugCommands.register("endWalk") { controller.end() }
+        #endif
     }
 
     var body: some Scene {

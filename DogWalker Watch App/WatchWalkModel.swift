@@ -38,6 +38,39 @@ final class WatchWalkModel {
             self?.walk = state
         }
         connectivity.activate()
+
+        // During a walk (or while taps are still unsent), check in with the phone
+        // every 5 seconds: retry unsent taps and confirm the walk is still going.
+        // This is what returns the watch to "Start a walk on your phone" if the
+        // phone app was closed and reopened.
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .seconds(5))
+                guard let self else { return }
+                if self.walk.isActive || self.connectivity.hasUnsentMessages { self.refresh() }
+            }
+        }
+
+        #if DEBUG
+        // Terminal shortcuts for testing (see DebugCommands.swift).
+        DebugCommands.register("reacted") { [weak self] in self?.reacted() }
+        DebugCommands.register("closeCall") { [weak self] in self?.closeCall() }
+        DebugCommands.register("momentPassed") { [weak self] in
+            if let self, case .moveAway(let id) = self.screen { self.momentPassed(id) }
+        }
+        for trigger in Self.triggers {
+            DebugCommands.register("pick." + trigger.replacingOccurrences(of: "/", with: "")) { [weak self] in
+                if let self, case .pickTrigger(let id) = self.screen { self.pick(trigger, for: id) }
+            }
+        }
+        DebugCommands.register("skip") { [weak self] in self?.skipTrigger() }
+        #endif
+    }
+
+    /// Retry unsent taps and ask the phone whether a walk is going on.
+    func refresh() {
+        connectivity.flush()
+        connectivity.requestWalkState()
     }
 
     // MARK: - Walk screen

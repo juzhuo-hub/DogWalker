@@ -41,9 +41,10 @@ enum SampleData {
     static let baltimoreAnd43rd = Corner("Baltimore Ave & 43rd St", 39.9494, -75.2094)
     static let parkEntrance     = Corner("Clark Park entrance", 39.9483, -75.2093)
     static let insideClarkPark  = Corner("Clark Park", 39.9475, -75.2101)
-    static let clarkParkSouth   = Corner("Clark Park (south lawn)", 39.9466, -75.2118)
-    static let clarkParkWest    = Corner("Clark Park (west lawn)", 39.9467, -75.2124)
-    static let clarkParkMiddle  = Corner("Clark Park (center)", 39.9476, -75.2104)
+    // These three were checked against Apple Maps to be inside the park.
+    static let clarkParkSouth   = Corner("Clark Park (south lawn)", 39.94675, -75.21003)
+    static let clarkParkWest    = Corner("Clark Park (west lawn)", 39.9478, -75.2113)
+    static let clarkParkMiddle  = Corner("Clark Park (center)", 39.94808, -75.20978)
     static let chesterAnd42nd   = Corner("S 42nd St & Chester Ave", 39.9482, -75.2073)
     static let baltimoreAnd42nd = Corner("S 42nd St & Baltimore Ave", 39.9497, -75.2074)
     static let pineAnd42nd      = Corner("Pine St & 42nd St", 39.9510, -75.2076)
@@ -63,17 +64,22 @@ enum SampleData {
     struct RoutePlan {
         let name: String
         let minutes: Int        // typical walk length
-        let corners: [Corner]
-        var path: [Coordinate] { corners.map(\.coordinate) }
+        let corners: [Corner]   // the main turns (also used to name nearby reactions)
+        /// Street-by-street path, if we have one (see RoutePaths.swift).
+        var streetPath: [Coordinate]? = nil
+        /// What's drawn on maps: the street path, or straight lines between the corners.
+        var path: [Coordinate] { streetPath ?? corners.map(\.coordinate) }
         var miles: Double { path.lengthInMiles }
     }
 
     /// The calm route the app suggests on Home (about 1.4 mi).
-    /// Goes west and through Clark Park, staying well away from both hotspots.
+    /// Goes up 45th St, around via Spruce and 47th, then through Clark Park,
+    /// following real streets (Apple Maps walking directions) and staying
+    /// more than 100 m from both hotspots.
     static let clarkParkLoop = RoutePlan(name: "Clark Park Loop", minutes: 30, corners: [
         baltimoreAnd45th, spruceAnd45th, spruceAnd47th, baltimoreAnd47th, baltimoreAnd46th,
-        baltimoreAnd45th, clarkParkWest, clarkParkMiddle, baltimoreAnd45th,
-    ])
+        baltimoreAnd45th, clarkParkSouth, clarkParkMiddle, clarkParkWest, baltimoreAnd45th,
+    ], streetPath: RoutePaths.clarkParkLoop)
 
     /// Luna's old evening route (about 1.4 mi). It goes right past both hotspots,
     /// which is where most of her reactions happened.

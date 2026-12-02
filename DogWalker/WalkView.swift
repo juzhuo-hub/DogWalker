@@ -24,7 +24,8 @@ struct WalkView: View {
 
     var body: some View {
         ZStack {
-            WalkMap(route: walkController.route.path, hotspots: hotspots, reactions: walkController.reactions)
+            WalkMap(route: walkController.route.path, hotspots: hotspots,
+                    userLocation: walkController.currentLocation, reactions: walkController.reactions)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -111,10 +112,11 @@ struct WalkView: View {
 // MARK: - Map
 
 /// Full-screen walk map: teal suggested route, orange hotspot circles, the phone's
-/// location, and a dot for each reaction (orange) or close call (teal) on this walk.
+/// location (blue dot), and a dot for each reaction (orange) or close call (teal) on this walk.
 struct WalkMap: View {
     let route: [Coordinate]
     let hotspots: [Hotspot]
+    let userLocation: Coordinate?
     let reactions: [Reaction]
 
     @State private var position: MapCameraPosition = .automatic
@@ -134,7 +136,20 @@ struct WalkMap: View {
                 .annotationTitles(.hidden)
             }
 
-            UserAnnotation()
+            // Our own blue dot, from the same filtered readings used for distance,
+            // so it always matches where reactions get saved. The pale halo stays
+            // visible even when a reaction dot is logged right on top of it.
+            if let userLocation {
+                Annotation("You", coordinate: userLocation.clCoordinate) {
+                    ZStack {
+                        Circle().fill(Color.blue.opacity(0.18)).frame(width: 40, height: 40)
+                        Circle().fill(Color.blue).frame(width: 14, height: 14)
+                            .overlay(Circle().stroke(.white, lineWidth: 3))
+                            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                    }
+                }
+                .annotationTitles(.hidden)
+            }
 
             ForEach(reactions) { reaction in
                 Annotation(reaction.kind.rawValue, coordinate: reaction.location.clCoordinate) {

@@ -92,11 +92,19 @@ struct WalkButtonsView: View {
     var body: some View {
         VStack(spacing: 6) {
             Button(action: model.reacted) {
-                Text("Reacted")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                // The square frame keeps the word inside the circle on every watch size.
+                Circle()
+                    .fill(Color.dwOrange)
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay {
+                        Text("Reacted")
+                            .font(.system(size: 26, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .padding(.horizontal, 10)
+                    }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Circle().fill(Color.dwOrange))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)

@@ -56,6 +56,8 @@ final class Walk {
     var route: [Coordinate]   // the path walked, in order
     /// true for walks recorded on this phone (false for the sample data).
     var isRecorded: Bool = false
+    /// true while the walk is still going on (used to tidy up if the app closes mid-walk).
+    var inProgress: Bool = false
 
     /// Reactions logged during this walk. Deleting a walk deletes its reactions.
     @Relationship(deleteRule: .cascade, inverse: \Reaction.walk)

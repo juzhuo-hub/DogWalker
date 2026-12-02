@@ -20,6 +20,9 @@ nonisolated struct WalkState: Equatable, Sendable {
 
     static let inactive = WalkState(isActive: false, startTime: nil, dogName: "Luna")
 
+    /// Watch → phone: "is a walk going on?" The phone replies with a WalkState dictionary.
+    static var request: [String: Any] { ["type": "getWalkState"] }
+
     var dictionary: [String: Any] {
         var dict: [String: Any] = [
             "type": "walkState",
