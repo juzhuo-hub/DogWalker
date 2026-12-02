@@ -27,6 +27,7 @@ struct WalksListView: View {
                 }
             }
             .scrollContentBackground(.hidden)
+            .dwScrollAnchor()
             .background(Color.dwOffWhite)
             .navigationTitle("Walks")
             .navigationDestination(for: Walk.self) { walk in

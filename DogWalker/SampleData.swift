@@ -228,16 +228,36 @@ enum SampleData {
             UserDefaults.standard.set(version, forKey: versionKey)
         } else {
             moveDatesToEndYesterday(in: context)
+            dropNearFromPlaceNames(in: context)
         }
     }
 
-    /// Wipes everything and loads the sample data again (also used by the test screen).
+    /// Wipes everything and loads the sample data again (Profile's data test screen and
+    /// the Terminal "reloadSampleData" command). Deletes each saved object one by one,
+    /// so nothing already loaded on screen (like a hotspot whose status was changed)
+    /// survives the reload: every hotspot comes back with its sample status.
     static func reload(into context: ModelContext) {
-        try? context.delete(model: Reaction.self)
-        try? context.delete(model: Walk.self)
-        try? context.delete(model: Hotspot.self)
-        try? context.delete(model: DogProfile.self)
+        for reaction in (try? context.fetch(FetchDescriptor<Reaction>())) ?? [] { context.delete(reaction) }
+        for walk in (try? context.fetch(FetchDescriptor<Walk>())) ?? [] { context.delete(walk) }
+        for hotspot in (try? context.fetch(FetchDescriptor<Hotspot>())) ?? [] { context.delete(hotspot) }
+        for profile in (try? context.fetch(FetchDescriptor<DogProfile>())) ?? [] { context.delete(profile) }
+        try? context.save()
         insertAll(into: context)
+    }
+
+    /// Older versions saved place names like "Near S 46th St & Baltimore Ave"; the app no
+    /// longer shows "Near", so it's taken off saved reactions and hotspots.
+    static func dropNearFromPlaceNames(in context: ModelContext) {
+        var changed = false
+        for reaction in (try? context.fetch(FetchDescriptor<Reaction>())) ?? [] where reaction.placeName.hasPrefix("Near ") {
+            reaction.placeName.removeFirst("Near ".count)
+            changed = true
+        }
+        for hotspot in (try? context.fetch(FetchDescriptor<Hotspot>())) ?? [] where hotspot.name.hasPrefix("Near ") {
+            hotspot.name.removeFirst("Near ".count)
+            changed = true
+        }
+        if changed { try? context.save() }
     }
 
     /// If the newest sample walk is older than yesterday, shift every walk and reaction forward
@@ -302,7 +322,7 @@ enum SampleData {
                     placeName = corner.name
                 case .alongRoute:
                     location = path.point(atFraction: Double(event.minute) / Double(plan.route.minutes))
-                    placeName = "Near " + nearestCorner(to: location, in: plan.route).name
+                    placeName = nearestCorner(to: location, in: plan.route).name
                 }
                 let reaction = Reaction(time: start.addingTimeInterval(Double(event.minute) * 60),
                                         location: location, placeName: placeName,
@@ -333,15 +353,14 @@ enum SampleData {
         baltimoreAnd46th, baltimoreAnd47th, baltimoreAnd48th, baltimoreAnd49th, cedarPark,
     ]
 
-    /// A readable place name: the corner itself if within about 40 m, otherwise "Near <corner>".
+    /// A readable place name: the nearest corner (within about 400 m), e.g. "S 46th St & Baltimore Ave".
     static func placeName(near point: Coordinate) -> String {
         let closest = allCorners.min {
             $0.coordinate.clLocation.distance(from: point.clLocation) <
             $1.coordinate.clLocation.distance(from: point.clLocation)
         }!
         let meters = closest.coordinate.clLocation.distance(from: point.clLocation)
-        if meters <= 40 { return closest.name }
-        if meters <= 400 { return "Near " + closest.name }
+        if meters <= 400 { return closest.name }
         return "On the walk"
     }
 

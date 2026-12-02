@@ -8,7 +8,7 @@
 //  idle ("Start a walk on your phone"), the walk screen (big bright-orange
 //  "Reacted", amber "Close call"), "Move away from trigger" with a big arrow
 //  for the next turn of the calmer way home ("Turn right on 43rd St", "in 80 ft"),
-//  "What triggered Luna?", "Trigger saved", "Keep walking or Head home?",
+//  "Keep walking or Head home?" (right after Reacted), "What triggered Luna?", "Trigger saved",
 //  "You're home" (with End walk), the close-call confirmation, and the
 //  "Hotspot ahead" warning.
 //
@@ -299,7 +299,7 @@ struct TriggerPickerView: View {
                     .font(.headline)
                     .multilineTextAlignment(.center)
                 LazyVGrid(columns: columns, spacing: 6) {
-                    ForEach(WatchWalkModel.triggers, id: \.self) { trigger in
+                    ForEach(model.triggerChoices, id: \.self) { trigger in
                         Button {
                             model.pick(trigger, for: reactionID)
                         } label: {
@@ -324,7 +324,7 @@ struct TriggerPickerView: View {
     }
 }
 
-// MARK: - Keep walking or Head home?
+// MARK: - Keep walking or Head home? (right after Reacted)
 
 struct NextStepView: View {
     @Environment(WatchWalkModel.self) private var model
@@ -332,40 +332,45 @@ struct NextStepView: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: "pawprint.fill")
-                .font(.system(size: 22))
-                .foregroundStyle(Color.dwTealBright)
-            Text("What next?")
-                .font(.system(.title3, weight: .bold))
-            Text("Is \(model.walk.dogName) ready to go on?")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+            Text("Keep walking or head home?")
+                .font(.system(.headline, weight: .bold))
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
-            Spacer(minLength: 2)
+                .fixedSize(horizontal: false, vertical: true)
             Button {
                 model.choose(.keepWalking, for: reactionID)
             } label: {
                 Label("Keep walking", systemImage: "arrow.triangle.merge")
-                    .font(.headline)
+                    .font(.system(.title3, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(Color.dwTeal))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 18).fill(Color.dwTeal))
             }
             .buttonStyle(.plain)
             Button {
                 model.choose(.headHome, for: reactionID)
             } label: {
                 Label("Head home", systemImage: "house.fill")
-                    .font(.headline)
+                    .font(.system(.title3, weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(Color.dwWatchGray))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(RoundedRectangle(cornerRadius: 18).fill(Color.dwWatchGray))
             }
             .buttonStyle(.plain)
+            // "Keep walking in 7 s"
+            if let deadline = model.nextStepDeadline {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("Keep walking in \(max(0, Int(deadline.timeIntervalSince(context.date).rounded(.up)))) s")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
         }
         .padding(.horizontal, 4)
     }

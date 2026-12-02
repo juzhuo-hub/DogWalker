@@ -14,8 +14,9 @@
 //  of it), a "Rerouting away from reaction" label sits above the bottom card
 //  (off the map, so it never covers the path or the dot), and the bottom card
 //  becomes "A calmer way home. Follow your watch."
-//  Once the moment has passed, the same "Keep walking / Head home" choice as the
-//  watch shows here; Keep walking draws the way back onto the rest of the route.
+//  Right after Reacted, the same "Keep walking / Head home" choice as the watch
+//  shows here (Keep walking after 10 seconds), with the arrow pointing away from
+//  the reaction; Keep walking draws the way back onto the rest of the route.
 //  When the calmer way home reaches home, a "You're home" card with End walk
 //  replaces the bottom card.
 //
@@ -55,19 +56,18 @@ struct WalkView: View {
                         .transition(.opacity)
                 } else {
                     if walkController.askingNextStep != nil {
-                        NextStepCard(dogName: dogName) { walkController.chooseNextStep($0) }
-                            .padding(.bottom, 10)
+                        NextStepCard(dogName: dogName, deadline: walkController.nextStepDeadline,
+                                     guidance: walkController.escape?.guidance) { walkController.chooseNextStep($0) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-                    if let escape = walkController.escape {
+                    } else if let escape = walkController.escape {
                         VStack(alignment: .leading, spacing: 10) {
-                            if escape.route != nil, walkController.askingNextStep == nil {
+                            if escape.route != nil {
                                 ReroutingLabel(arrival: escape.arrival)
                             }
                             EscapeCard(escape: escape, dogName: dogName)
                         }
                         .transition(.opacity)
-                    } else if walkController.askingNextStep == nil {
+                    } else {
                         watchCard
                     }
                     endButton
@@ -283,25 +283,57 @@ struct EscapeCard: View {
     }
 }
 
-/// "Keep walking or Head home?" once the moment has passed (the watch asks the same;
-/// whichever is answered first wins).
+/// "Keep walking or Head home?" right after Reacted (the watch asks the same; whichever
+/// is answered first wins, and Keep walking is picked after 10 seconds). Shows the
+/// "move away" arrow while waiting.
 struct NextStepCard: View {
     let dogName: String
+    let deadline: Date?
+    let guidance: Guidance?
     let onChoose: (NextStep) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("MOMENT PASSED")
-                    .font(DWFont.eyebrow)
-                    .foregroundStyle(Color(hex: 0x1E6F65))
-                Text("Is \(dogName) ready to keep going?")
+                HStack {
+                    Text("\(dogName.uppercased()) REACTED")
+                        .font(DWFont.eyebrow)
+                        .foregroundStyle(Color(hex: 0xC2671E))
+                    Spacer()
+                    if let deadline {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text("Keep walking in \(max(0, Int(deadline.timeIntervalSince(context.date).rounded(.up)))) s")
+                                .font(DWFont.caption)
+                                .foregroundStyle(Color.dwTextSecondary)
+                                .monospacedDigit()
+                        }
+                    }
+                }
+                Text("Keep walking or head home?")
                     .font(DWFont.headline)
                     .foregroundStyle(Color.dwTextPrimary)
-                Text("Keep walking rejoins your route away from the reaction spot.")
+                Text("Either way, you'll first move away from the trigger.")
                     .font(DWFont.caption)
                     .foregroundStyle(Color.dwTextSecondary)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let guidance {
+                HStack(spacing: 10) {
+                    Image(systemName: guidance.symbol)
+                        .font(.system(size: 16, weight: .bold))
+                        .rotationEffect(.degrees(guidance.rotation))
+                        .foregroundStyle(Color.dwTeal)
+                        .frame(width: 32, height: 32)
+                        .background(Color.dwTealLight, in: Circle())
+                    Text(guidance.title)
+                        .font(DWFont.body.weight(.semibold))
+                        .foregroundStyle(Color.dwTextPrimary)
+                    Spacer(minLength: 4)
+                    Text(guidance.detail)
+                        .font(DWFont.caption)
+                        .foregroundStyle(Color.dwTextSecondary)
+                        .lineLimit(1)
+                }
             }
             HStack(spacing: 10) {
                 Button { onChoose(.keepWalking) } label: {
@@ -469,6 +501,14 @@ struct WalkMap: View {
             region.span.longitudeDelta *= 1.1
             region.center.latitude -= region.span.latitudeDelta * 0.12   // bottom cards are taller
             position = .region(region)
+        }
+        .onChange(of: escapePath == nil) { _, ended in
+            // Rerouting finished (back on the route, or home): zoom back out to the walk.
+            guard ended else { return }
+            let points = (plannedPath ?? route) + [userLocation].compactMap { $0 }
+            withAnimation(.easeInOut(duration: 0.6)) {
+                position = .region(Self.regionShowingAll(points, mapSize: size))
+            }
         }
         .onChange(of: escapePath?.count) { _, count in
             // Show the whole calmer way home when it appears.

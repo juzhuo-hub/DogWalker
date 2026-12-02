@@ -125,6 +125,11 @@ final class Reaction {
     var watchID: UUID?
     /// Marked "Just this once" on the Walk complete screen: it doesn't count toward hotspots.
     var justOnce: Bool = false
+    /// A trigger the user added in setup ("Skateboards"), picked on the watch. `trigger` is then .other.
+    var customTrigger: String? = nil
+
+    /// The trigger as shown to the user: the custom name if there is one.
+    var triggerName: String { customTrigger ?? trigger.rawValue }
 
     init(time: Date, location: Coordinate, placeName: String, kind: ReactionKind, trigger: Trigger, walk: Walk? = nil) {
         self.time = time

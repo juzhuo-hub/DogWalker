@@ -11,6 +11,8 @@
 //       back past the reaction spot later),
 //    2. never leads toward a known active hotspot (it may not get any closer
 //       to one than the walker already is, and stays well clear of the rest),
+//       unless every way Apple Maps offers does; a hotspot right by home is
+//       ignored, since there's no way home without passing it,
 //    3. then heads home.
 //  It tries walking straight home plus a few detours through nearby street
 //  corners, and keeps the best one. While walking it, `guidance(at:)` gives the
@@ -112,6 +114,8 @@ enum EscapePlanner {
     /// A smaller clearance for "Keep walking": the planned route itself runs within a few
     /// blocks of hotspots, so 250 m would rule out every way back onto it.
     static let rejoinClearance = 120.0
+    /// Hotspots this close to where a path ends are ignored (you can't get home without passing them).
+    static let destinationGrace = 150.0
 
     /// Where an escape path ends.
     enum Arrival {
@@ -192,12 +196,16 @@ enum EscapePlanner {
         for option in options {
             let route = build(from: option.legs, heading: heading, arrival: arrival)
             let via = option.via.map { SampleData.placeName(near: $0) } ?? "direct"
-            // A way that leads toward a hotspot is never offered, however short it is.
-            if leadsTowardHotspot(route.path, hotspots: hotspots, clearance: clearance) {
-                log.info("Escape option \(option.destination) via \(via, privacy: .public) leads toward a hotspot; skipped")
-                continue
+            var score = self.score(route, reaction: reaction, heading: heading) + destinations[option.destination].extraCost
+            // A hotspot right next to where the path ends (e.g. at home) can't be avoided, so it
+            // doesn't count. A way that leads toward any other hotspot is only used if every
+            // way does (so there are always directions when Apple Maps gives any).
+            let end = destinations[option.destination].point
+            let avoid = hotspots.filter { Geo.meters($0, end) > destinationGrace }
+            if leadsTowardHotspot(route.path, hotspots: avoid, clearance: clearance) {
+                log.info("Escape option \(option.destination) via \(via, privacy: .public) leads toward a hotspot")
+                score += 5000
             }
-            let score = self.score(route, reaction: reaction, heading: heading) + destinations[option.destination].extraCost
             log.info("Escape option \(option.destination) via \(via, privacy: .public): \(Int(route.length)) m, score \(Int(score))")
             if best == nil || score < best!.score { best = (route, option.destination, score) }
         }

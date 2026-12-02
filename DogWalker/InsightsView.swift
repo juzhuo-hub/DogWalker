@@ -7,7 +7,7 @@
 //  The Insights tab, "Luna's patterns", matching the Figma insights screen.
 //  Everything is calculated from the saved walks, reactions and hotspots:
 //    - When: reactions by time of day, the busiest time highlighted,
-//    - Where: the top hotspots with their reaction counts and status,
+//    - Where: the active hotspots (up to 5) with their reaction counts and status,
 //    - What: the most common triggers, as percentages,
 //    - Progress: reactions and close calls per week (rolling weeks, see WalkStats.swift).
 //
@@ -59,6 +59,8 @@ struct InsightsView: View {
             }
             .padding(20)
         }
+        .dwScrollAnchor()
+        .dwStatusBarBackground()
         .background(Color.dwOffWhite)
         .toolbar(.hidden, for: .navigationBar)
     }
@@ -231,8 +233,15 @@ private struct WhereCard: View {
             }
             return Row(spot: spot, count: HotspotRules.reactionCount(for: spot, in: reactions), status: status, active: active)
         }
-        .sorted { $0.count > $1.count }
-        .prefix(3)
+        // Active hotspots first ("Consistently difficult" before "Temporarily stressful"),
+        // then by reactions, so a spot just marked on Walk complete always shows up.
+        .sorted { a, b in
+            if a.active != b.active { return a.active }
+            let aHard = a.spot.status == .consistentlyDifficult, bHard = b.spot.status == .consistentlyDifficult
+            if aHard != bHard { return aHard }
+            return a.count > b.count
+        }
+        .prefix(5)
         .map { $0 }
     }
 
@@ -245,6 +254,7 @@ private struct WhereCard: View {
                     .foregroundStyle(Color.dwTextSecondary)
             } else {
                 hotspotMap
+                    .id(rows.map(\.spot.name))   // re-fit the map when the hotspots change
                     .frame(height: 130)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 VStack(spacing: 12) {

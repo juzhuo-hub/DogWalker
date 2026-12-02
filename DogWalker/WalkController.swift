@@ -12,12 +12,12 @@
 //    location at that moment, and fills in the trigger when the watch picks one,
 //  - tidies up a walk that was left open because the app was closed mid-walk,
 //  - warns (phone banner + watch) when the walk nears a hotspot, once per hotspot,
-//  - after "Reacted", finds a calmer way home (EscapeRoute.swift) and keeps the
-//    watch's arrow pointing at the next turn as the walker moves,
-//  - once the moment has passed, asks "Keep walking or Head home?" (watch and
-//    phone): Keep walking finds a way back onto the rest of the planned route
-//    that avoids the reaction spot and active hotspots; Head home keeps the
-//    calmer way home,
+//  - after "Reacted", right away asks "Keep walking or Head home?" (watch and
+//    phone; Keep walking if nothing is picked within 10 seconds) while an arrow
+//    points away from the reaction. Keep walking finds a way back onto the rest
+//    of the planned route that leads away from the trigger and avoids the
+//    reaction spot and active hotspots; Head home finds a calmer way home
+//    (EscapeRoute.swift). The watch's arrow follows the next turn as the walker moves,
 //  - when the calmer way home reaches home, says "You're home" (watch and
 //    phone) with an End walk button, instead of the walk carrying on,
 //  - in Demo mode (Profile), takes its location from DemoWalker.swift instead of
@@ -90,10 +90,9 @@ final class WalkController {
         /// What the watch shows right now.
         var guidance: Guidance?
 
-        /// The place to say we're avoiding: "S 45th St & Baltimore Ave" (without "Near").
+        /// The place to say we're avoiding: "S 45th St & Baltimore Ave".
         var avoidName: String {
-            if placeName.hasPrefix("Near ") { return String(placeName.dropFirst("Near ".count)) }
-            return placeName == "On the walk" ? "the reaction spot" : placeName
+            placeName == "On the walk" ? "the reaction spot" : placeName
         }
     }
     /// Set from a "Reacted" until the walker gets home (or the walk ends).
@@ -104,6 +103,10 @@ final class WalkController {
     private(set) var plannedPath: [Coordinate] = []
     /// The reaction whose "Keep walking or Head home?" is being asked right now (phone card).
     private(set) var askingNextStep: UUID?
+    /// When the question picks Keep walking by itself (for the countdown).
+    private(set) var nextStepDeadline: Date?
+    /// Seconds to answer before Keep walking is picked.
+    static let choiceSeconds = 10.0
     /// True once the calmer way home reached home ("You're home").
     private(set) var arrivedHome = false
 
@@ -119,7 +122,7 @@ final class WalkController {
     /// True if this walk is a Demo mode walk.
     var isDemo: Bool { demo != nil }
     /// Triggers that arrived before their reaction (can happen when messages were queued).
-    @ObservationIgnored private var waitingTriggers: [UUID: Trigger] = [:]
+    @ObservationIgnored private var waitingTriggers: [UUID: String] = [:]
     @ObservationIgnored private var skippedFirstReading = false
     /// The last accepted reading: where we believe the phone is, and what distance is measured from.
     @ObservationIgnored private var lastGood: TrailPoint?
@@ -154,6 +157,8 @@ final class WalkController {
     @ObservationIgnored private var decidedReaction: UUID?
     /// After "Keep walking": the part of the planned route after the join point.
     @ObservationIgnored private var rejoinRemainder: [Coordinate] = []
+    /// Picks Keep walking when nobody answers in time.
+    @ObservationIgnored private var defaultChoice: Task<Void, Never>?
     /// What the watch was last told, so we only send when something changed.
     @ObservationIgnored private var lastSentState: WalkState?
 
@@ -205,6 +210,8 @@ final class WalkController {
         lastReaction = nil
         decidedReaction = nil
         askingNextStep = nil
+        nextStepDeadline = nil
+        defaultChoice?.cancel()
         arrivedHome = false
         rejoinRemainder = []
         refreshAlerts()
@@ -237,8 +244,10 @@ final class WalkController {
         self.walk = nil
         currentLocation = nil
         planning?.cancel()
+        defaultChoice?.cancel()
         escape = nil
         askingNextStep = nil
+        nextStepDeadline = nil
         arrivedHome = false
         hotspotWarning = nil
         watchWarning = nil
@@ -260,10 +269,17 @@ final class WalkController {
                               warning: walk == nil ? nil : watchWarning,
                               guidance: walk == nil ? nil : escape?.guidance,
                               decidedReaction: walk == nil ? nil : decidedReaction?.uuidString,
-                              atHome: walk != nil && arrivedHome)
+                              atHome: walk != nil && arrivedHome,
+                              triggers: triggerChoices)
         guard state != lastSentState else { return }
         lastSentState = state
         connectivity.send(state)
+    }
+
+    /// The watch's trigger picker: the four standard triggers plus any added in setup.
+    private var triggerChoices: [String] {
+        let custom = (try? context.fetch(FetchDescriptor<DogProfile>()).first?.customTriggers) ?? []
+        return Trigger.choices.map(\.rawValue) + custom
     }
 
     /// Copies the time, distance and path so far into the saved walk.
@@ -440,16 +456,25 @@ final class WalkController {
         if offBy < 40 { plannedAlong = max(plannedAlong, along) }
     }
 
-    /// After a "Reacted": find a way away from the reaction spot, clear of hotspots, then home.
-    private func startEscape(from reaction: Coordinate, placeName: String, reactionID: UUID?) {
+    /// After a "Reacted": point away from the reaction right away, and ask "Keep walking or
+    /// Head home?". The chosen way is planned as soon as there's an answer (or after 10 s).
+    private func startEscape(from reaction: Coordinate, placeName: String, reactionID: UUID) {
         lastReaction = (reaction, placeName, reactionID)
         arrivedHome = false
-        askingNextStep = nil
+        planning?.cancel()
         escape = Escape(reaction: reaction, placeName: placeName, reactionID: reactionID)
         escape?.guidance = EscapeRoute.fallbackGuidance(at: currentLocation ?? reaction, reaction: reaction, heading: heading)
-        demo?.hold()   // the demo walker stops to calm the dog while the way home is worked out
+        demo?.hold()   // the demo walker stops to calm the dog until a way is picked and planned
+        askingNextStep = reactionID
+        nextStepDeadline = Date.now.addingTimeInterval(Self.choiceSeconds)
+        defaultChoice?.cancel()
+        defaultChoice = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.choiceSeconds))
+            guard let self, !Task.isCancelled, self.askingNextStep == reactionID else { return }
+            log.info("No answer in \(Int(Self.choiceSeconds)) s; keep walking")
+            self.chooseNextStep(.keepWalking, for: reactionID)
+        }
         sendStateToWatch()
-        plan()
     }
 
     /// Asks Apple Maps for the escape route, from where the walker is now.
@@ -546,6 +571,8 @@ final class WalkController {
         if let reactionID, reactionID == decidedReaction { return }   // already answered (or a re-sent message)
         decidedReaction = reactionID
         askingNextStep = nil
+        nextStepDeadline = nil
+        defaultChoice?.cancel()
         log.info("After the reaction: \(step.rawValue, privacy: .public)")
         switch step {
         case .keepWalking: keepWalking()
@@ -554,10 +581,9 @@ final class WalkController {
         sendStateToWatch()
     }
 
-    /// Head home: keep the calmer way home, or work one out again if it already finished.
+    /// Head home: find the calmer way home (from where the walker is now).
     private func headHome() {
         if var current = escape {
-            guard current.arrival != .home else { return }   // already heading home
             current.arrival = .home
             current.route = nil
             current.directionsFailed = false
@@ -679,11 +705,9 @@ final class WalkController {
             guard let kind = ReactionKind(rawValue: kindText) else { return }
             logReaction(id: id, kind: kind, time: time)
         case let .trigger(id, triggerText):
-            guard let trigger = Trigger(rawValue: triggerText) else { return }
-            setTrigger(trigger, forReaction: id)
-        case let .askingNextStep(id):
-            guard walk != nil, !arrivedHome, decidedReaction != id else { return }
-            askingNextStep = id
+            setTrigger(triggerText, forReaction: id)
+        case .askingNextStep:
+            break   // older watch builds; the phone now asks as soon as the reaction arrives
         case let .nextStep(id, step):
             chooseNextStep(step, for: id)
         case .endWalk:
@@ -715,8 +739,9 @@ final class WalkController {
         }
 
         let reaction = Reaction(time: time, location: location, placeName: SampleData.placeName(near: location),
-                                kind: kind, trigger: waitingTriggers.removeValue(forKey: id) ?? .notSet)
+                                kind: kind, trigger: .notSet)
         reaction.watchID = id
+        if let waiting = waitingTriggers.removeValue(forKey: id) { Self.apply(waiting, to: reaction) }
         context.insert(reaction)
         reaction.walk = targetWalk
         try? context.save()
@@ -737,19 +762,27 @@ final class WalkController {
         handle(.reaction(id: UUID(), kind: kind.rawValue, time: .now))
     }
 
-    /// Terminal shortcut: as if the watch reached "Keep walking or Head home?".
-    func simulateAskingNextStep() {
-        if let id = lastReaction?.id { handle(.askingNextStep(reactionID: id)) }
-    }
     #endif
 
-    private func setTrigger(_ trigger: Trigger, forReaction id: UUID) {
+    /// `trigger` is a standard trigger ("Dog") or one added in setup ("Skateboards").
+    private func setTrigger(_ trigger: String, forReaction id: UUID) {
         if let reaction = findReaction(id) {
-            reaction.trigger = trigger
+            Self.apply(trigger, to: reaction)
             try? context.save()
-            log.info("Set trigger \(trigger.rawValue, privacy: .public) on reaction at \(reaction.placeName, privacy: .public)")
+            log.info("Set trigger \(trigger, privacy: .public) on reaction at \(reaction.placeName, privacy: .public)")
         } else {
             waitingTriggers[id] = trigger
+        }
+    }
+
+    /// A custom trigger is saved as "Other" plus its name, so stats and routes still count it.
+    private static func apply(_ trigger: String, to reaction: Reaction) {
+        if let standard = Trigger(rawValue: trigger) {
+            reaction.trigger = standard
+            reaction.customTrigger = nil
+        } else {
+            reaction.trigger = .other
+            reaction.customTrigger = trigger
         }
     }
 

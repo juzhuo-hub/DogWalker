@@ -90,10 +90,12 @@ nonisolated struct WalkState: Equatable, Sendable {
     var warning: HotspotWarning? = nil
     var guidance: Guidance? = nil
     /// The reaction (watch id) whose "Keep walking / Head home" choice has been made,
-    /// on either device, so the other one stops asking.
+    /// on either device (or by the 10-second default), so the other one stops asking.
     var decidedReaction: String? = nil
     /// True once the calmer way home reached home: show "You're home" and End walk.
     var atHome = false
+    /// The trigger picker's choices: the four standard ones plus any added in setup.
+    var triggers: [String] = []
 
     static let inactive = WalkState(isActive: false, startTime: nil, dogName: "Luna")
 
@@ -113,12 +115,13 @@ nonisolated struct WalkState: Equatable, Sendable {
         if let guidance { dict["guidance"] = guidance.dictionary }
         if let decidedReaction { dict["decided"] = decidedReaction }
         if atHome { dict["atHome"] = true }
+        if !triggers.isEmpty { dict["triggers"] = triggers }
         return dict
     }
 
     init(isActive: Bool, startTime: Date?, dogName: String,
          warning: HotspotWarning? = nil, guidance: Guidance? = nil,
-         decidedReaction: String? = nil, atHome: Bool = false) {
+         decidedReaction: String? = nil, atHome: Bool = false, triggers: [String] = []) {
         self.isActive = isActive
         self.startTime = startTime
         self.dogName = dogName
@@ -126,6 +129,7 @@ nonisolated struct WalkState: Equatable, Sendable {
         self.guidance = guidance
         self.decidedReaction = decidedReaction
         self.atHome = atHome
+        self.triggers = triggers
     }
 
     init?(dictionary: [String: Any]) {
@@ -138,6 +142,7 @@ nonisolated struct WalkState: Equatable, Sendable {
         self.guidance = Guidance(dictionary: dictionary["guidance"] as? [String: Any])
         self.decidedReaction = dictionary["decided"] as? String
         self.atHome = dictionary["atHome"] as? Bool ?? false
+        self.triggers = dictionary["triggers"] as? [String] ?? []
     }
 }
 
@@ -145,9 +150,10 @@ nonisolated struct WalkState: Equatable, Sendable {
 nonisolated enum WatchEvent: Sendable {
     /// A new "Reacted" or "Close call". `kind` is "Reacted" or "Close call".
     case reaction(id: UUID, kind: String, time: Date)
-    /// The trigger picked for an earlier reaction: "Dog", "Bike/Car", "Kid" or "Other".
+    /// The trigger picked for an earlier reaction: "Dog", "Bike/Car", "Kid", "Other",
+    /// or a trigger added in setup ("Skateboards").
     case trigger(reactionID: UUID, trigger: String)
-    /// The watch is now asking "Keep walking or Head home?" for this reaction.
+    /// (No longer sent: the phone asks "Keep walking or Head home?" as soon as a reaction arrives.)
     case askingNextStep(reactionID: UUID)
     /// The answer to "Keep walking or Head home?".
     case nextStep(reactionID: UUID, step: NextStep)

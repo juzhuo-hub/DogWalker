@@ -23,23 +23,27 @@ struct RootView: View {
     @AppStorage(SetupView.completeKey) private var setupComplete = false
 
     var body: some View {
-        Group {
-            switch selectedTab {
-            case .home:
-                NavigationStack { HomeView() }
-            case .walks:
-                WalksListView()
-            case .insights:
-                NavigationStack {
-                    InsightsView(onFindRoute: { selectedTab = .home })
+        // The tab bar sits below the tab's screen (not on top of it), so nothing on a
+        // tab, like a Save button at the bottom of a scroll view, can end up behind it.
+        VStack(spacing: 0) {
+            Group {
+                switch selectedTab {
+                case .home:
+                    NavigationStack { HomeView() }
+                case .walks:
+                    WalksListView()
+                case .insights:
+                    NavigationStack {
+                        InsightsView(onFindRoute: { selectedTab = .home })
+                    }
+                case .profile:
+                    NavigationStack { ProfileView() }
                 }
-            case .profile:
-                NavigationStack { ProfileView() }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             DWTabBar(selection: $selectedTab)
         }
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         // Setup: the first time the app opens, and after Profile > Redo setup (never mid-walk).
         .fullScreenCover(isPresented: Binding(get: { !setupComplete && !walkController.isActive
                                                          && walkController.finishedWalk == nil },
@@ -143,7 +147,7 @@ struct ProfileView: View {
             } header: {
                 Text("Demo")
             } footer: {
-                Text(demoMode ? "Start walk moves you along the route by itself (no GPS needed). After Reacted, it follows the calmer way home."
+                Text(demoMode ? "Start walk moves you along the route by itself (no GPS needed). After Reacted, it follows the way you pick: Keep walking or Head home."
                               : "Walks use your real location.")
             }
 
@@ -161,6 +165,7 @@ struct ProfileView: View {
             }
         }
         .tint(Color.dwTeal)
+        .dwScrollAnchor()
         .navigationTitle("Profile")
     }
 }

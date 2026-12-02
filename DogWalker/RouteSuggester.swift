@@ -9,7 +9,9 @@
 //  1. Candidates: a few walking loops around home (45th & Baltimore). Each is made
 //     from Apple Maps walking directions (MKDirections): home → A → B → home, with
 //     A and B placed so the loop is about as long as Luna's usual walk, heading off
-//     in six different directions. They're made once and saved on the phone (they
+//     in eight different directions. Out-and-back spurs (walking down a street and
+//     straight back) are cut off, and loops that still double back on the same
+//     street for more than a short stretch are dropped. They're made once and saved on the phone (they
 //     only change if her usual walk length changes), so re-scoring them is instant
 //     and needs no internet. If Apple Maps can't give directions, the saved loops
 //     (Clark Park Loop, Baltimore Ave Loop) are scored instead.
@@ -88,7 +90,9 @@ final class RouteSuggester {
     /// Points for being 100% longer or shorter than the usual walk.
     static let lengthPoints = 25.0
     /// Compass directions the candidate loops head off in.
-    static let directions: [Double] = [0, 60, 120, 180, 240, 300]
+    static let directions: [Double] = [0, 45, 90, 135, 180, 225, 270, 315]
+    /// A loop is dropped if more than this share of it runs over a street it already used.
+    static let maxDoubledBack = 0.12
     /// If Apple Maps directions fail, these are scored instead.
     static let savedLoops = [SampleData.clarkParkLoop, SampleData.baltimoreAveLoop]
 
@@ -98,7 +102,7 @@ final class RouteSuggester {
     @ObservationIgnored private var candidates: [RouteCandidate] = []
     @ObservationIgnored private var candidatesKey: String?
     @ObservationIgnored private var lastAttempt = Date.distantPast
-    private static let cacheKey = "routeCandidates.v1"
+    private static let cacheKey = "routeCandidates.v2"
 
     init(context: ModelContext) {
         self.context = context
@@ -337,7 +341,13 @@ final class RouteSuggester {
         }
 
         var kept: [RouteCandidate] = []
-        for loop in made {
+        for raw in made {
+            let loop = RouteCandidate(name: raw.name, path: withoutSpurs(raw.path))
+            let doubled = doubledBack(loop.path)
+            guard doubled <= maxDoubledBack else {
+                log.info("Dropped \(loop.name, privacy: .public): \(Int(doubled * 100))% doubles back")
+                continue
+            }
             let miles = loop.path.lengthInMiles
             guard miles >= targetMiles * 0.5, miles <= targetMiles * 1.7 else { continue }
             guard !kept.contains(where: { overlap($0.path, loop.path) > 0.8 }) else { continue }
@@ -377,6 +387,79 @@ final class RouteSuggester {
             return String(street.dropLast(suffix.count))
         }
         return street
+    }
+
+    // MARK: - Doubling back
+
+    /// Points every ~10 m along a path, with how far along the path each one is (meters).
+    private static func samples(_ path: [Coordinate], every step: Double = 10) -> [(point: Coordinate, along: Double)] {
+        guard path.count > 1 else { return path.map { ($0, 0) } }
+        var result: [(Coordinate, Double)] = [(path[0], 0)]
+        var along = 0.0
+        for i in path.indices.dropFirst() {
+            let leg = Geo.meters(path[i - 1], path[i])
+            let pieces = max(1, Int((leg / step).rounded(.up)))
+            for piece in 1...pieces {
+                let t = Double(piece) / Double(pieces)
+                result.append((Coordinate(latitude: path[i - 1].latitude + (path[i].latitude - path[i - 1].latitude) * t,
+                                          longitude: path[i - 1].longitude + (path[i].longitude - path[i - 1].longitude) * t),
+                               along + leg * t))
+            }
+            along += leg
+        }
+        return result
+    }
+
+    /// Cuts off out-and-back spurs: stretches where the path goes down a street and comes
+    /// straight back the same way (it then just carries on from where the spur began).
+    static func withoutSpurs(_ path: [Coordinate]) -> [Coordinate] {
+        var points = samples(path)
+        var changed = true
+        while changed {
+            changed = false
+            let n = points.count
+            search: for i in 0..<n {
+                // The farthest point later on that's back at (almost) the same spot.
+                for j in stride(from: n - 1, to: i + 3, by: -1) {
+                    guard i > 0 || j < n - 1 else { continue }   // never cut the whole loop
+                    let span = points[j].along - points[i].along
+                    guard span > 40, Geo.meters(points[i].point, points[j].point) < 15 else { continue }
+                    if isOutAndBack(Array(points[i...j])) {
+                        points.removeSubrange((i + 1)..<j)
+                        changed = true
+                        break search
+                    }
+                }
+            }
+        }
+        return points.map(\.point)
+    }
+
+    /// True if the stretch goes out and comes back over itself: each point on the way out
+    /// is next to the matching point on the way back.
+    private static func isOutAndBack(_ stretch: [(point: Coordinate, along: Double)]) -> Bool {
+        guard let start = stretch.first?.along, let end = stretch.last?.along, end > start else { return false }
+        let length = end - start
+        func point(at distance: Double) -> Coordinate {
+            stretch.min { abs($0.along - start - distance) < abs($1.along - start - distance) }!.point
+        }
+        return stride(from: 0.1, through: 0.45, by: 0.05).allSatisfy { f in
+            Geo.meters(point(at: length * f), point(at: length * (1 - f))) < 20
+        }
+    }
+
+    /// The share of the path (0...1) that runs over a street the path already used.
+    static func doubledBack(_ path: [Coordinate]) -> Double {
+        let points = samples(path)
+        guard points.count > 2 else { return 0 }
+        let reused = points.indices.filter { i in
+            points.indices.contains { j in
+                j < i && points[i].along - points[j].along > 60 && Geo.meters(points[i].point, points[j].point) < 12
+            }
+        }
+        // Leaving home and coming back to it always overlap a little; that's fine.
+        let nearHome = reused.filter { Geo.meters(points[$0].point, points[0].point) < 60 }.count
+        return Double(reused.count - nearHome) / Double(points.count)
     }
 
     /// How much of `b` runs along `a` (0...1), checked at 40 points.

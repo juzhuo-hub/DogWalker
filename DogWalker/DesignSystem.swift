@@ -170,3 +170,29 @@ struct DWTabBar: View {
         }
     }
 }
+
+// MARK: - Status bar background
+
+extension View {
+    /// For scroll views on screens without a navigation bar: keeps scrolled text from
+    /// running under the clock and battery (the scroll view is clipped at the top of the
+    /// safe area; the background color behind it still fills the whole screen).
+    func dwStatusBarBackground() -> some View {
+        clipped()
+    }
+}
+
+// MARK: - Screenshot helper (Debug builds only)
+
+extension View {
+    /// Debug builds: launching with `-debugScrollBottom YES` opens scroll views scrolled to
+    /// the bottom, so screenshots can check nothing is hidden behind the tab bar.
+    /// Release builds: does nothing.
+    func dwScrollAnchor() -> some View {
+        #if DEBUG
+        defaultScrollAnchor(UserDefaults.standard.bool(forKey: "debugScrollBottom") ? .bottom : nil)
+        #else
+        self
+        #endif
+    }
+}

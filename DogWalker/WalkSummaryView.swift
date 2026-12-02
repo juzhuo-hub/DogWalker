@@ -14,6 +14,8 @@
 //    - "How should routes treat this spot?" for each place Luna reacted:
 //      Just this once / Temporarily stressful / Consistently difficult,
 //    - "Save walk", which saves those choices to the hotspots (HotspotRules.swift).
+//      It sits in a bar pinned to the bottom of the screen (above the tab bar when
+//      opened from the Walks tab), so it's always visible and tappable.
 //
 
 import SwiftUI
@@ -54,15 +56,32 @@ struct WalkSummaryView: View {
                                    choice: Binding(get: { choices[place.id] ?? .justOnce },
                                                    set: { choices[place.id] = $0 }))
                 }
-                Button(isNewWalk ? "Save walk" : "Save changes", action: save)
-                    .buttonStyle(.dwPrimary)
-                    .padding(.top, 4)
             }
             .padding(20)
         }
+        .dwScrollAnchor()
+        .dwStatusBarBackground()
         .background(Color.dwOffWhite)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Button(isNewWalk ? "Save walk" : "Save changes", action: save)
+                .buttonStyle(.dwPrimary)
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 12)
+                .frame(maxWidth: .infinity)
+                .background(Color.dwOffWhite.shadow(.drop(color: .black.opacity(0.06), radius: 6, y: -2)))
+        }
         .toolbar(isNewWalk ? .hidden : .visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
+        #if DEBUG
+        .onAppear {
+            // Terminal shortcuts for testing (same as tapping; see DebugCommands.swift).
+            DebugCommands.register("summary.markFirstDifficult") {
+                if let first = places.first { choices[first.id] = .consistentlyDifficult }
+            }
+            DebugCommands.register("summary.save") { save() }
+        }
+        #endif
         .onAppear {
             guard places.isEmpty else { return }
             places = HotspotRules.places(on: walk, hotspots: hotspots)
@@ -195,7 +214,7 @@ private struct EventRow: View {
                     Text(event.placeName)
                         .font(DWFont.body.weight(.medium))
                         .foregroundStyle(Color.dwTextPrimary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if event.kind == .reacted {
                     HStack(spacing: 6) {
@@ -217,9 +236,11 @@ private struct EventRow: View {
         let selected = event.trigger == trigger
         return Button {
             event.trigger = trigger
+            event.customTrigger = nil
             try? context.save()
         } label: {
-            Text(trigger.rawValue)
+            // "Other" shows the name of a trigger added in setup, if one was picked on the watch.
+            Text(trigger == .other ? (event.customTrigger ?? trigger.rawValue) : trigger.rawValue)
                 .font(DWFont.caption.weight(.semibold))
                 .foregroundStyle(selected ? .white : Color.dwTextPrimary)
                 .lineLimit(1)

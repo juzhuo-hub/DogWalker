@@ -71,6 +71,7 @@ struct SetupView: View {
                 .padding(20)
             }
             .scrollDismissesKeyboard(.interactively)
+            .dwScrollAnchor()
             bottomBar
         }
         .background(Color.dwOffWhite)
@@ -82,6 +83,10 @@ struct SetupView: View {
             // Terminal shortcuts for screenshots (see DebugCommands.swift).
             DebugCommands.register("setup.next") { if step < Self.stepCount - 1 { step += 1 } }
             DebugCommands.register("setup.finish") { finish() }
+            DebugCommands.register("setup.addSkateboards") {
+                newTrigger = "Skateboards"
+                addCustomTrigger()
+            }
         }
         #endif
     }

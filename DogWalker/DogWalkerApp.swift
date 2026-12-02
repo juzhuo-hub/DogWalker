@@ -51,7 +51,6 @@ struct DogWalkerApp: App {
         DebugCommands.register("demoOff") { UserDefaults.standard.set(false, forKey: DemoWalker.enabledKey) }
         let context = container.mainContext
         DebugCommands.register("reloadSampleData") { SampleData.reload(into: context) }
-        DebugCommands.register("askNextStep") { controller.simulateAskingNextStep() }
         DebugCommands.register("keepWalking") { controller.chooseNextStep(.keepWalking) }
         DebugCommands.register("headHome") { controller.chooseNextStep(.headHome) }
         DebugCommands.register("redoSetup") { UserDefaults.standard.set(false, forKey: SetupView.completeKey) }

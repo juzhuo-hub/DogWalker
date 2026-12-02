@@ -54,12 +54,20 @@ struct HomeView: View {
             }
             .padding(20)
         }
+        .dwScrollAnchor()
+        .dwStatusBarBackground()
         .background(Color.dwOffWhite)
         .toolbar(.hidden, for: .navigationBar)
         // Recalculate whenever hotspots, counted reactions or her triggers change.
         .task(id: RouteSuggester.fingerprint(hotspots: hotspots, reactions: reactions, profiles: profiles)) {
             suggester.refresh()
         }
+        #if DEBUG
+        .onAppear {
+            // Terminal shortcut for screenshots (see DebugCommands.swift).
+            DebugCommands.register("home.alternatives") { showingAlternatives = true }
+        }
+        #endif
         .sheet(isPresented: $showingAlternatives) {
             AlternativesSheet(hotspots: activeHotspots)
                 .presentationDetents([.medium, .large])
@@ -337,27 +345,34 @@ struct SavedRouteRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 12) {
             RouteMap(route: route.path, hotspots: hotspots)
-                .frame(width: 72, height: 72)
+                .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 6) {
                 Text(route.name)
                     .font(DWFont.headline)
                     .foregroundStyle(Color.dwTextPrimary)
-                Text("\(route.miles, specifier: "%.1f") mi · about \(route.minutes) min")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text("\(route.miles, specifier: "%.1f") mi · \(route.minutes) min")
                     .font(DWFont.caption)
                     .foregroundStyle(Color.dwTextSecondary)
+                    .lineLimit(1)
                 if passedCount > 0 {
                     DWChip(text: "Passes \(passedCount) hotspot\(passedCount == 1 ? "" : "s")")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
             }
-            Spacer(minLength: 8)
+            .layoutPriority(1)
+            Spacer(minLength: 4)
             Button("Start", action: onStart)
                 .font(DWFont.headline)
                 .foregroundStyle(Color.dwTeal)
-                .padding(.horizontal, 18)
+                .fixedSize()
+                .padding(.horizontal, 16)
                 .padding(.vertical, 10)
                 .background(Color.dwTealLight, in: Capsule())
                 .buttonStyle(.plain)
