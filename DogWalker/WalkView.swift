@@ -23,12 +23,14 @@ struct WalkView: View {
     @Environment(WalkController.self) private var walkController
     @Query private var profiles: [DogProfile]
     @Query private var hotspots: [Hotspot]
+    @Query private var allReactions: [Reaction]
 
     private var dogName: String { profiles.first?.name ?? "your dog" }
 
     var body: some View {
         ZStack {
-            WalkMap(route: walkController.route.path, hotspots: hotspots,
+            WalkMap(route: walkController.route.path,
+                    hotspots: HotspotRules.active(hotspots, reactions: allReactions),
                     userLocation: walkController.currentLocation, reactions: walkController.reactions,
                     escapePath: walkController.escape?.route?.path)
                 .ignoresSafeArea()

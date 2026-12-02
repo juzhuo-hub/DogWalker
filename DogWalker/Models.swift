@@ -45,6 +45,23 @@ nonisolated enum HotspotStatus: String, Codable, CaseIterable {
     case consistentlyDifficult = "Consistently difficult"
 }
 
+/// The choice on the "Walk complete" screen for a place where Luna reacted.
+nonisolated enum SpotChoice: String, CaseIterable, Identifiable {
+    case justOnce = "Just this once"
+    case temporarilyStressful = "Temporarily stressful"
+    case consistentlyDifficult = "Consistently difficult"
+
+    var id: String { rawValue }
+
+    var detail: String {
+        switch self {
+        case .justOnce: return "A one-off. Don't change future routes"
+        case .temporarilyStressful: return "Avoid it for the next couple of weeks"
+        case .consistentlyDifficult: return "Avoid this area on future walks"
+        }
+    }
+}
+
 // MARK: - Walk
 
 @Model
@@ -93,6 +110,8 @@ final class Reaction {
     var walk: Walk?
     /// The id the watch gave this reaction, so a trigger picked later finds it (nil for sample data).
     var watchID: UUID?
+    /// Marked "Just this once" on the Walk complete screen: it doesn't count toward hotspots.
+    var justOnce: Bool = false
 
     init(time: Date, location: Coordinate, placeName: String, kind: ReactionKind, trigger: Trigger, walk: Walk? = nil) {
         self.time = time

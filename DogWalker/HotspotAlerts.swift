@@ -7,7 +7,8 @@
 //  Which hotspots are worth a warning during a walk, and what to say about them.
 //  A hotspot gets a warning only if it is marked "Consistently difficult", or if
 //  Luna reacted there at least twice in the last 30 days. A place where she
-//  reacted just once never triggers a warning.
+//  reacted just once never triggers a warning, and neither do reactions marked
+//  "Just this once" or faded hotspots (see HotspotRules.swift).
 //
 
 import Foundation
@@ -23,8 +24,6 @@ struct HotspotAlert {
 
     /// Warn when the walk comes within this many meters of a hotspot.
     static let warningDistance = 75.0
-    /// Reactions within this many meters of a hotspot count as happening there.
-    static let sameSpotDistance = 50.0
     /// "Recent" means within this many days.
     static let recentDays = 30.0
     /// A hotspot that isn't "Consistently difficult" needs at least this many recent reactions.
@@ -32,15 +31,12 @@ struct HotspotAlert {
 
     /// The hotspots that deserve a warning, with their counts and usual trigger.
     static func alerts(for hotspots: [Hotspot], reactions: [Reaction], now: Date = .now) -> [HotspotAlert] {
-        let reacted = reactions.filter { $0.kind == .reacted }
-        return hotspots.compactMap { spot in
-            let here = reacted.filter {
-                $0.location.clLocation.distance(from: spot.location.clLocation) <= sameSpotDistance
-            }
+        return HotspotRules.active(hotspots, reactions: reactions, now: now).compactMap { spot in
+            let here = HotspotRules.countedReactions(near: spot.location, in: reactions)
             let recent = here.filter { now.timeIntervalSince($0.time) <= recentDays * 24 * 3600 }
             guard spot.status == .consistentlyDifficult || recent.count >= minimumRecentReactions else { return nil }
             return HotspotAlert(name: spot.name, location: spot.location,
-                                reactionCount: max(here.count, spot.reactionCount),
+                                reactionCount: here.count,
                                 usualTrigger: usualTrigger(in: here))
         }
     }

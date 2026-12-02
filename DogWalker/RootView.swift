@@ -6,8 +6,8 @@
 //
 //  The app's main frame: the four tabs (Home, Walks, Insights, Profile)
 //  with our custom tab bar pinned to the bottom, and the Walk screen shown on
-//  top while a walk is going on. Also holds the simple placeholder screens
-//  for things we haven't built yet.
+//  top while a walk is going on, then the Walk complete screen after "End walk".
+//  Also holds the simple placeholder screens for things we haven't built yet.
 //
 
 import SwiftUI
@@ -25,14 +25,10 @@ struct RootView: View {
             case .home:
                 NavigationStack { HomeView() }
             case .walks:
-                NavigationStack {
-                    PlaceholderView(icon: DWTab.walks.icon, title: "Walks",
-                                    message: "Past walks will show up here.")
-                }
+                WalksListView()
             case .insights:
                 NavigationStack {
-                    PlaceholderView(icon: DWTab.insights.icon, title: "Insights",
-                                    message: "Luna's patterns will show up here.")
+                    InsightsView(onFindRoute: { selectedTab = .home })
                 }
             case .profile:
                 NavigationStack { ProfileView() }
@@ -42,10 +38,28 @@ struct RootView: View {
             DWTabBar(selection: $selectedTab)
         }
         // The Walk screen covers everything while a walk is going on.
-        // "End walk" ends it, which closes this screen and returns to Home.
-        .fullScreenCover(isPresented: Binding(get: { walkController.isActive }, set: { _ in })) {
-            WalkView()
+        // "End walk" swaps it for the Walk complete screen; "Save walk" returns to Home.
+        .fullScreenCover(isPresented: Binding(get: { walkController.isActive || walkController.finishedWalk != nil },
+                                              set: { _ in })) {
+            if let finished = walkController.finishedWalk, !walkController.isActive {
+                NavigationStack {
+                    WalkSummaryView(walk: finished, isNewWalk: true) {
+                        walkController.closeSummary()
+                        selectedTab = .home
+                    }
+                }
+            } else {
+                WalkView()
+            }
         }
+        #if DEBUG
+        .onAppear {
+            // Terminal shortcuts for screenshots (see DebugCommands.swift).
+            DebugCommands.register("tab.walks") { selectedTab = .walks }
+            DebugCommands.register("tab.insights") { selectedTab = .insights }
+            DebugCommands.register("tab.home") { selectedTab = .home }
+        }
+        #endif
         // If the app was left open overnight, keep the sample data ending yesterday.
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

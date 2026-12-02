@@ -22,6 +22,9 @@ struct HomeView: View {
     @Query private var reactions: [Reaction]
     @Query private var hotspots: [Hotspot]
 
+    /// Hotspots routes should still avoid (faded ones left out; see HotspotRules.swift).
+    private var activeHotspots: [Hotspot] { HotspotRules.active(hotspots, reactions: reactions) }
+
     /// For now the suggestion is always the calm Clark Park Loop.
     private let suggestedRoute = SampleData.clarkParkLoop
 
@@ -32,7 +35,7 @@ struct HomeView: View {
                 Text("WEST PHILADELPHIA")
                     .font(DWFont.eyebrow)
                     .foregroundStyle(Color.dwTextSecondary)
-                SuggestedWalkCard(route: suggestedRoute, hotspots: hotspots)
+                SuggestedWalkCard(route: suggestedRoute, hotspots: activeHotspots)
                 statsRow
                 Button("Start walk") {
                     walkController.start(route: suggestedRoute)   // RootView then shows the Walk screen
@@ -89,7 +92,7 @@ struct HomeView: View {
                 .foregroundStyle(Color.dwTextPrimary)
                 .padding(.top, 8)
             ForEach(SampleData.savedRoutes, id: \.name) { route in
-                SavedRouteRow(route: route, hotspots: hotspots) {
+                SavedRouteRow(route: route, hotspots: activeHotspots) {
                     walkController.start(route: route)
                 }
             }

@@ -58,6 +58,9 @@ final class WalkController {
     /// Reactions and close calls logged on this walk, newest last (drawn as dots on the map).
     private(set) var reactions: [Reaction] = []
 
+    /// The walk that just ended, shown on the Walk complete screen until "Save walk".
+    private(set) var finishedWalk: Walk?
+
     /// The hotspot we just warned about (shown as a banner on the phone), if any.
     private(set) var hotspotWarning: HotspotAlert?
 
@@ -172,6 +175,7 @@ final class WalkController {
             .map { "\($0.kind.rawValue) (\($0.trigger.rawValue)) at \($0.placeName)" }.joined(separator: "; ")
         log.info("Saved walk: \(walk.distanceMiles) mi, \(walk.durationMinutes) min, \(walk.route.count) points. \(summary, privacy: .public)")
 
+        finishedWalk = walk
         self.walk = nil
         currentLocation = nil
         planning?.cancel()
@@ -179,6 +183,11 @@ final class WalkController {
         hotspotWarning = nil
         watchWarning = nil
         sendStateToWatch()
+    }
+
+    /// Closes the Walk complete screen (back to Home).
+    func closeSummary() {
+        finishedWalk = nil
     }
 
     /// Tells the watch the walk state, with the latest hotspot warning and next turn.

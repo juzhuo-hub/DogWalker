@@ -38,6 +38,8 @@ struct DogWalkerApp: App {
         DebugCommands.register("startWalk") { controller.start(route: SampleData.clarkParkLoop) }
         DebugCommands.register("startBaltimoreWalk") { controller.start(route: SampleData.baltimoreAveLoop) }
         DebugCommands.register("endWalk") { controller.end() }
+        let context = container.mainContext
+        DebugCommands.register("reloadSampleData") { SampleData.reload(into: context) }
         #endif
     }
 
