@@ -66,6 +66,10 @@ struct HelloStylesView: View {
                 colorSwatch(.dwOrange, name: "Orange", hex: "#F4A261")
                 colorSwatch(.dwOffWhite, name: "Off White", hex: "#F7F8FA")
             }
+            HStack(spacing: 12) {
+                colorSwatch(.dwReacted, name: "Reacted", hex: "#F77F00")
+                colorSwatch(.dwCloseCall, name: "Close call", hex: "#FFC300")
+            }
         }
     }
 

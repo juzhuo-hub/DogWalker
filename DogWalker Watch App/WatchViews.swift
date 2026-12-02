@@ -5,8 +5,8 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  The watch screens, matching the Figma watch designs:
-//  idle ("Start a walk on your phone"), the walk screen (big orange "Reacted",
-//  teal "Close call"), "Move away from trigger", "What triggered Luna?",
+//  idle ("Start a walk on your phone"), the walk screen (big bright-orange
+//  "Reacted", amber "Close call"), "Move away from trigger", "What triggered Luna?",
 //  "Trigger saved", and the close-call confirmation.
 //
 
@@ -22,7 +22,9 @@ extension Color {
     }
     static let dwTeal = Color(hex: 0x2A9D8F)       // buttons
     static let dwTealBright = Color(hex: 0x5ED6C4) // arrow, small teal text on black
-    static let dwOrange = Color(hex: 0xF4A261)     // "Reacted"
+    // Same reaction colors as the phone's map dots and legend.
+    static let dwReacted = Color(hex: 0xF77F00)    // "Reacted": bright orange
+    static let dwCloseCall = Color(hex: 0xFFC300)  // "Close call": bright amber
     static let dwWatchGray = Color(hex: 0x2C2C2E)  // trigger buttons
 }
 
@@ -59,7 +61,8 @@ struct WatchRootView: View {
         case .triggerSaved:
             ConfirmationView(title: "Trigger saved", message: "You can edit it later in your Walk Report.")
         case .closeCallLogged:
-            ConfirmationView(title: "Close call logged", message: "Nice work keeping \(model.walk.dogName) calm.")
+            ConfirmationView(title: "Close call logged", message: "Nice work keeping \(model.walk.dogName) calm.",
+                             color: .dwCloseCall)
         }
     }
 }
@@ -94,7 +97,7 @@ struct WalkButtonsView: View {
             Button(action: model.reacted) {
                 // The square frame keeps the word inside the circle on every watch size.
                 Circle()
-                    .fill(Color.dwOrange)
+                    .fill(Color.dwReacted)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay {
                         Text("Reacted")
@@ -114,10 +117,10 @@ struct WalkButtonsView: View {
             Button(action: model.closeCall) {
                 Text("Close call")
                     .font(.system(.headline, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.black)   // dark text reads better on amber
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 9)
-                    .background(Capsule().fill(Color.dwTeal))
+                    .background(Capsule().fill(Color.dwCloseCall))
             }
             .buttonStyle(.plain)
 
@@ -212,12 +215,13 @@ struct TriggerPickerView: View {
 struct ConfirmationView: View {
     let title: String
     let message: String
+    var color: Color = .dwTealBright
 
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "checkmark")
                 .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(Color.dwTealBright)
+                .foregroundStyle(color)
             Text(title)
                 .font(.system(.title3, weight: .bold))
                 .multilineTextAlignment(.center)

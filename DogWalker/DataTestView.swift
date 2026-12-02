@@ -99,8 +99,10 @@ struct DataTestView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack {
                         Circle()
-                            .fill(reaction.kind == .reacted ? Color.dwOrange : Color.dwTeal)
-                            .frame(width: 8, height: 8)
+                            .fill(reaction.kind.color)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                            .shadow(color: .black.opacity(0.25), radius: 1)
                         Text("\(reaction.kind.rawValue) · \(reaction.trigger.rawValue)")
                             .font(DWFont.headline)
                     }

@@ -84,8 +84,22 @@ struct WalkView: View {
                 .font(DWFont.body)
                 .foregroundStyle(Color.dwTextSecondary)
                 .fixedSize(horizontal: false, vertical: true)
+            // Legend for the dots on the map.
+            HStack(spacing: 16) {
+                legendItem(.reacted)
+                legendItem(.closeCall)
+            }
         }
         .dwCard()
+    }
+
+    private func legendItem(_ kind: ReactionKind) -> some View {
+        HStack(spacing: 6) {
+            ReactionDot(kind: kind, size: 12)
+            Text(kind.rawValue)
+                .font(DWFont.caption)
+                .foregroundStyle(Color.dwTextSecondary)
+        }
     }
 
     // MARK: End walk
@@ -112,7 +126,7 @@ struct WalkView: View {
 // MARK: - Map
 
 /// Full-screen walk map: teal suggested route, orange hotspot circles, the phone's
-/// location (blue dot), and a dot for each reaction (orange) or close call (teal) on this walk.
+/// location (blue dot), and a dot for each reaction (bright orange) or close call (amber) on this walk.
 struct WalkMap: View {
     let route: [Coordinate]
     let hotspots: [Hotspot]
@@ -147,17 +161,23 @@ struct WalkMap: View {
                             .overlay(Circle().stroke(.white, lineWidth: 3))
                             .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
                     }
+                    .allowsHitTesting(false)
                 }
                 .annotationTitles(.hidden)
             }
 
-            ForEach(reactions) { reaction in
-                Annotation(reaction.kind.rawValue, coordinate: reaction.location.clCoordinate) {
-                    Circle()
-                        .fill(reaction.kind == .reacted ? Color.dwOrange : Color.dwTeal)
-                        .frame(width: 16, height: 16)
-                        .overlay(Circle().stroke(.white, lineWidth: 2.5))
-                        .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+            // Reactions logged close together (which would sit on top of each other
+            // at this zoom) are drawn as one group, side by side in the order they
+            // happened, so every dot stays visible. Taps pass through to the map, so
+            // tapping can't reorder the dots (that was the orange/teal "flicker").
+            ForEach(Self.groups(of: reactions)) { group in
+                Annotation("", coordinate: group.coordinate.clCoordinate) {
+                    HStack(spacing: 2) {
+                        ForEach(group.kinds.indices, id: \.self) { i in
+                            ReactionDot(kind: group.kinds[i], size: 18)
+                        }
+                    }
+                    .allowsHitTesting(false)
                 }
                 .annotationTitles(.hidden)
             }
@@ -172,6 +192,44 @@ struct WalkMap: View {
             region.center.latitude -= region.span.latitudeDelta * 0.12   // bottom cards are taller
             position = .region(region)
         }
+    }
+
+    /// Reactions within this many meters of each other share one map pin.
+    static let groupingMeters = 40.0
+
+    struct ReactionGroup: Identifiable {
+        let id: Int
+        let coordinate: Coordinate   // where the first reaction in the group was logged
+        var kinds: [ReactionKind]    // in the order they happened
+    }
+
+    /// Groups reactions that were logged close together, oldest first.
+    static func groups(of reactions: [Reaction]) -> [ReactionGroup] {
+        var groups: [ReactionGroup] = []
+        for reaction in reactions.sorted(by: { $0.time < $1.time }) {
+            let here = reaction.location.clLocation
+            if let i = groups.firstIndex(where: { $0.coordinate.clLocation.distance(from: here) <= groupingMeters }) {
+                groups[i].kinds.append(reaction.kind)
+            } else {
+                groups.append(ReactionGroup(id: groups.count, coordinate: reaction.location, kinds: [reaction.kind]))
+            }
+        }
+        return groups
+    }
+}
+
+/// One reaction dot: bright orange (Reacted) or amber (Close call), with a white
+/// outline and soft shadow so it stands out on the map and against the teal route.
+struct ReactionDot: View {
+    let kind: ReactionKind
+    var size: CGFloat = 18
+
+    var body: some View {
+        Circle()
+            .fill(kind.color)
+            .frame(width: size, height: size)
+            .overlay(Circle().stroke(.white, lineWidth: size / 6))
+            .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
     }
 }
 

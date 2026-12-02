@@ -4,6 +4,8 @@
 <!-- Apple Maps walking directions). One point every 2 seconds, 2.5 m apart: a steady 1.25 m/s (2.8 mph). -->
 <!-- Total: 1.42 mi in about 30 min. Xcode plays the points at the speed set by the times. -->
 <!-- Before playing it, set the Simulator's own location to None (Features > Location > None) so the two don't compete. -->
+<!-- Xcode sends the simulated location to the app it is debugging. If the watch app was run last, the watch gets it, -->
+<!-- not the phone. Run the DogWalker (phone) scheme last, or pick DogWalker in the debug bar, before Simulate Location. -->
 <gpx version="1.1" creator="DogWalker" xmlns="http://www.topografix.com/GPX/1/1">
   <wpt lat="39.948791" lon="-75.213091"><time>2026-01-01T17:40:00Z</time></wpt>
   <wpt lat="39.948805" lon="-75.213068"><time>2026-01-01T17:40:02Z</time></wpt>

@@ -33,6 +33,17 @@ extension Color {
     static let dwTextSecondary = Color(hex: 0x6B7280)   // gray subtitles
     static let dwTealLight = Color(hex: 0x2A9D8F).opacity(0.12)   // tab pill, icon tiles
     static let dwOrangeLight = Color(hex: 0xF4A261).opacity(0.18) // "Avoids 2 hotspots" chip
+
+    // Reaction colors: used everywhere a reaction or close call appears
+    // (map dots, lists, legends, and the same values on the watch).
+    // Close calls are amber, not teal, so they stand out against the teal route.
+    static let dwReacted = Color(hex: 0xF77F00)    // bright orange
+    static let dwCloseCall = Color(hex: 0xFFC300)  // bright amber
+}
+
+extension ReactionKind {
+    /// The dot / button color for this kind of reaction.
+    var color: Color { self == .reacted ? .dwReacted : .dwCloseCall }
 }
 
 // MARK: - Text styles (SF Pro = Apple's system font)
