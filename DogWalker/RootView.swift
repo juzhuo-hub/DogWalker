@@ -5,8 +5,9 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  The app's main frame: the four tabs (Home, Walks, Insights, Profile)
-//  with our custom tab bar pinned to the bottom. Also holds the simple
-//  placeholder screens for things we haven't built yet.
+//  with our custom tab bar pinned to the bottom, and the Walk screen shown on
+//  top while a walk is going on. Also holds the simple placeholder screens
+//  for things we haven't built yet.
 //
 
 import SwiftUI
@@ -15,6 +16,7 @@ import SwiftData
 struct RootView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(WalkController.self) private var walkController
     @State private var selectedTab: DWTab = .home
 
     var body: some View {
@@ -38,6 +40,11 @@ struct RootView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             DWTabBar(selection: $selectedTab)
+        }
+        // The Walk screen covers everything while a walk is going on.
+        // "End walk" ends it, which closes this screen and returns to Home.
+        .fullScreenCover(isPresented: Binding(get: { walkController.isActive }, set: { _ in })) {
+            WalkView()
         }
         // If the app was left open overnight, keep the sample data ending yesterday.
         .onChange(of: scenePhase) { _, phase in
@@ -121,17 +128,9 @@ struct PlaceholderView: View {
     }
 }
 
-/// Opened by "Start walk" on Home. The real walk screen comes later.
-struct StartWalkPlaceholderView: View {
-    let routeName: String
-
-    var body: some View {
-        PlaceholderView(icon: "figure.walk", title: "Walk in progress",
-                        message: "Following the \(routeName).")
-    }
-}
-
 #Preview {
+    let container = SampleData.previewContainer
     RootView()
-        .modelContainer(SampleData.previewContainer)
+        .environment(WalkController(context: container.mainContext, connectivity: PhoneConnectivity()))
+        .modelContainer(container)
 }

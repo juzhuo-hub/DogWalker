@@ -6,7 +6,8 @@
 //
 //  The Home tab, matching the Figma home screen: greeting, Luna's photo,
 //  today's suggested walk on a real Apple Map, this week's stats
-//  (calculated from saved data), and the "Start walk" button.
+//  (calculated from saved data), and the "Start walk" button, which opens
+//  the Walk screen (WalkView).
 //
 
 import SwiftUI
@@ -14,6 +15,7 @@ import SwiftData
 import MapKit
 
 struct HomeView: View {
+    @Environment(WalkController.self) private var walkController
     @Query private var profiles: [DogProfile]
     @Query private var walks: [Walk]
     @Query private var reactions: [Reaction]
@@ -31,8 +33,8 @@ struct HomeView: View {
                     .foregroundStyle(Color.dwTextSecondary)
                 SuggestedWalkCard(route: suggestedRoute, hotspots: hotspots)
                 statsRow
-                NavigationLink("Start walk") {
-                    StartWalkPlaceholderView(routeName: suggestedRoute.name)
+                Button("Start walk") {
+                    walkController.start(route: suggestedRoute)   // RootView then shows the Walk screen
                 }
                 .buttonStyle(.dwPrimary)
             }
@@ -163,7 +165,7 @@ struct RouteMap: View {
     let hotspots: [Hotspot]
 
     var body: some View {
-        Map(initialPosition: .region(region), interactionModes: []) {
+        Map(initialPosition: .region(Self.region(fitting: route + hotspots.map(\.location))), interactionModes: []) {
             MapPolyline(coordinates: route.map(\.clCoordinate))
                 .stroke(Color.dwTeal, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
 
@@ -192,9 +194,8 @@ struct RouteMap: View {
         .allowsHitTesting(false)
     }
 
-    /// Fit the route and hotspots, with a little breathing room.
-    private var region: MKCoordinateRegion {
-        let points = route + hotspots.map(\.location)
+    /// Fit the given points (route and hotspots), with a little breathing room.
+    static func region(fitting points: [Coordinate]) -> MKCoordinateRegion {
         guard !points.isEmpty else {
             return MKCoordinateRegion(center: SampleData.baltimoreAnd45th.coordinate.clCoordinate,
                                       latitudinalMeters: 1000, longitudinalMeters: 1000)
@@ -237,8 +238,10 @@ struct DogPhoto: View {
 }
 
 #Preview {
+    let container = SampleData.previewContainer
     NavigationStack {
         HomeView()
     }
-    .modelContainer(SampleData.previewContainer)
+    .environment(WalkController(context: container.mainContext, connectivity: PhoneConnectivity()))
+    .modelContainer(container)
 }

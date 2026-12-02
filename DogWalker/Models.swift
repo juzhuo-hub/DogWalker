@@ -54,6 +54,8 @@ final class Walk {
     var distanceMiles: Double
     var routeName: String
     var route: [Coordinate]   // the path walked, in order
+    /// true for walks recorded on this phone (false for the sample data).
+    var isRecorded: Bool = false
 
     /// Reactions logged during this walk. Deleting a walk deletes its reactions.
     @Relationship(deleteRule: .cascade, inverse: \Reaction.walk)
@@ -87,6 +89,8 @@ final class Reaction {
     var kind: ReactionKind
     var trigger: Trigger
     var walk: Walk?
+    /// The id the watch gave this reaction, so a trigger picked later finds it (nil for sample data).
+    var watchID: UUID?
 
     init(time: Date, location: Coordinate, placeName: String, kind: ReactionKind, trigger: Trigger, walk: Walk? = nil) {
         self.time = time

@@ -216,24 +216,24 @@ enum SampleData {
         insertAll(into: context)
     }
 
-    /// If the newest walk is older than yesterday, shift every walk and reaction forward
+    /// If the newest sample walk is older than yesterday, shift every walk and reaction forward
     /// by whole days (same times of day) so the newest walk is yesterday again.
     static func moveDatesToEndYesterday(in context: ModelContext, now: Date = .now) {
-        var newest = FetchDescriptor<Walk>(sortBy: [SortDescriptor(\.startTime, order: .reverse)])
-        newest.fetchLimit = 1
-        guard let latest = try? context.fetch(newest).first else { return }
+        let newest = FetchDescriptor<Walk>(sortBy: [SortDescriptor(\.startTime, order: .reverse)])
+        guard let latest = (try? context.fetch(newest))?.first(where: { !$0.isRecorded }) else { return }
 
         let daysSince = calendar.dateComponents([.day], from: calendar.startOfDay(for: latest.startTime),
                                                 to: calendar.startOfDay(for: now)).day ?? 0
         let shift = daysSince - 1
         guard shift > 0 else { return }
 
+        // Only the sample walks move; walks recorded on this phone keep their real dates.
         func moved(_ date: Date) -> Date { calendar.date(byAdding: .day, value: shift, to: date)! }
-        for walk in (try? context.fetch(FetchDescriptor<Walk>())) ?? [] {
+        for walk in (try? context.fetch(FetchDescriptor<Walk>())) ?? [] where !walk.isRecorded {
             walk.startTime = moved(walk.startTime)
             walk.endTime = moved(walk.endTime)
         }
-        for reaction in (try? context.fetch(FetchDescriptor<Reaction>())) ?? [] {
+        for reaction in (try? context.fetch(FetchDescriptor<Reaction>())) ?? [] where reaction.walk?.isRecorded != true {
             reaction.time = moved(reaction.time)
         }
         try? context.save()
@@ -299,6 +299,26 @@ enum SampleData {
     static func date(daysAgo: Int, hour: Int, minute: Int, now: Date = .now) -> Date {
         let day = calendar.date(byAdding: .day, value: -daysAgo, to: calendar.startOfDay(for: now))!
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day)!
+    }
+
+    /// Every named corner above, for naming where a live reaction happened.
+    static let allCorners: [Corner] = [
+        baltimoreAnd45th, baltimoreAnd44th, baltimoreAnd43rd, parkEntrance, insideClarkPark,
+        clarkParkSouth, clarkParkWest, clarkParkMiddle, chesterAnd42nd, baltimoreAnd42nd,
+        pineAnd42nd, spruceAnd42nd, spruceAnd43rd, spruceAnd44th, spruceAnd45th, spruceAnd47th,
+        baltimoreAnd46th, baltimoreAnd47th, baltimoreAnd48th, baltimoreAnd49th, cedarPark,
+    ]
+
+    /// A readable place name: the corner itself if within about 40 m, otherwise "Near <corner>".
+    static func placeName(near point: Coordinate) -> String {
+        let closest = allCorners.min {
+            $0.coordinate.clLocation.distance(from: point.clLocation) <
+            $1.coordinate.clLocation.distance(from: point.clLocation)
+        }!
+        let meters = closest.coordinate.clLocation.distance(from: point.clLocation)
+        if meters <= 40 { return closest.name }
+        if meters <= 400 { return "Near " + closest.name }
+        return "On the walk"
     }
 
     private static func nearestCorner(to point: Coordinate, in route: RoutePlan) -> Corner {

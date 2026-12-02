@@ -37,6 +37,7 @@
 /* Begin PBXFileReference section */
 		FEFFB93D30BE699100005481 /* DogWalker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DogWalker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		FEFFB94A30BE699200005481 /* DogWalker Watch App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "DogWalker Watch App.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D4E5F6071829304A5B /* ClarkParkLoop.gpx */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = ClarkParkLoop.gpx; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -75,6 +76,7 @@
 			children = (
 				FEFFB93F30BE699100005481 /* DogWalker */,
 				FEFFB94E30BE699200005481 /* DogWalker Watch App */,
+				A1B2C3D4E5F6071829304A5C /* Simulation */,
 				FEFFB93E30BE699100005481 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -86,6 +88,14 @@
 				FEFFB94A30BE699200005481 /* DogWalker Watch App.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F6071829304A5C /* Simulation */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D4E5F6071829304A5B /* ClarkParkLoop.gpx */,
+			);
+			path = Simulation;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -412,6 +422,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = DogWalker;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "DogWalker uses your location during a walk to measure distance and mark where Luna reacted.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -447,6 +458,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = DogWalker;
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "DogWalker uses your location during a walk to measure distance and mark where Luna reacted.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
