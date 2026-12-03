@@ -5,7 +5,8 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  Runs the walk that is happening right now:
-//  - starts and ends the walk (and tells the watch),
+//  - starts and ends the walk (and tells the watch). The watch's End walk ends it
+//    the same way, and gets back a short summary for its "Walk saved" screen,
 //  - follows the phone's location to measure distance and record the path,
 //    skipping readings that can't be real (see `addReading`),
 //  - saves reactions and close calls sent from the watch, at the phone's
@@ -109,6 +110,8 @@ final class WalkController {
     static let choiceSeconds = 10.0
     /// True once the calmer way home reached home ("You're home").
     private(set) var arrivedHome = false
+    /// The walk that just ended, summed up for the watch's "Walk saved" screen.
+    @ObservationIgnored private var lastSaved: WalkSaved?
 
     var isActive: Bool { walk != nil }
     var startTime: Date? { walk?.startTime }
@@ -192,6 +195,7 @@ final class WalkController {
 
         self.route = route
         walk = newWalk
+        lastSaved = nil
         distanceMeters = 0
         trail = []
         reactions = []
@@ -241,6 +245,9 @@ final class WalkController {
         log.info("Saved walk: \(walk.distanceMiles) mi, \(walk.durationMinutes) min, \(walk.route.count) points. \(summary, privacy: .public)")
 
         finishedWalk = walk
+        lastSaved = WalkSaved(startTime: walk.startTime, endTime: walk.endTime, miles: walk.distanceMiles,
+                              reactions: walk.reactions.filter { $0.kind == .reacted }.count,
+                              closeCalls: walk.reactions.filter { $0.kind == .closeCall }.count)
         self.walk = nil
         currentLocation = nil
         planning?.cancel()
@@ -270,7 +277,8 @@ final class WalkController {
                               guidance: walk == nil ? nil : escape?.guidance,
                               decidedReaction: walk == nil ? nil : decidedReaction?.uuidString,
                               atHome: walk != nil && arrivedHome,
-                              triggers: triggerChoices)
+                              triggers: triggerChoices,
+                              saved: walk == nil ? lastSaved : nil)
         guard state != lastSentState else { return }
         lastSentState = state
         connectivity.send(state)
@@ -710,9 +718,15 @@ final class WalkController {
             break   // older watch builds; the phone now asks as soon as the reaction arrives
         case let .nextStep(id, step):
             chooseNextStep(step, for: id)
-        case .endWalk:
-            // Only from the "You're home" screen, so a late message can't end a new walk.
-            guard arrivedHome else { return }
+        case let .endWalk(_, walkStart):
+            // Ends the walk exactly like the phone's End walk button (opens Walk complete).
+            // Only the walk the watch was showing: a late message can't end a newer walk.
+            guard let walk else { return }
+            if let walkStart {
+                guard abs(walk.startTime.timeIntervalSince(walkStart)) < 2 else { return }
+            } else {
+                guard arrivedHome else { return }   // older watch builds: only from "You're home"
+            }
             end()
         }
     }

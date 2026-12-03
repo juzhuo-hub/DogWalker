@@ -15,6 +15,10 @@
 //    - the next turn of the calmer way home after "Reacted", shown as a big arrow,
 //    - that "Keep walking / Head home" was answered on the phone (stop asking),
 //    - "You're home": show it with an End walk button.
+//  End walk (scroll down below the walk buttons, or on "You're home") asks
+//  "End walk?" first, then ends the walk on the phone exactly like the phone's
+//  End walk button. The watch shows "Ending walk…" until the phone confirms,
+//  then "Walk saved" (time, distance, reactions), then "Start a walk on your phone".
 //
 
 import Foundation
@@ -33,6 +37,8 @@ final class WatchWalkModel {
         case hotspotWarning(HotspotWarning)
         case nextStep(reactionID: UUID)
         case home
+        case ending
+        case walkSaved(WalkSaved)
     }
 
     /// The four standard trigger choices (must match the phone's Trigger names).
@@ -49,12 +55,18 @@ final class WatchWalkModel {
     var screen: Screen = .walk
     /// True once the calmer way home is finished (arrived, or well away from the reaction).
     private(set) var escapeFinished = false
+    /// "End walk?" is being asked.
+    var confirmingEnd = false
 
     @ObservationIgnored private let connectivity = WatchConnectivityManager()
     /// Warnings already shown, so the same one (which arrives several ways) shows once.
     @ObservationIgnored private var shownWarnings: Set<String> = []
     /// "Not yet" was tapped on "You're home" (don't show it again until a new arrival).
     @ObservationIgnored private var homeDismissed = false
+    /// The walk (by start time) this watch asked the phone to end.
+    @ObservationIgnored private var endingWalk: Date?
+    /// Walks (by start time) whose "Walk saved" screen was already shown.
+    @ObservationIgnored private var shownSaved: Set<Date> = []
 
     init() {
         connectivity.onWalkState = { [weak self] state in
@@ -96,7 +108,11 @@ final class WatchWalkModel {
         DebugCommands.register("headHome") { [weak self] in
             if let self, case .nextStep(let id) = self.screen { self.choose(.headHome, for: id) }
         }
-        DebugCommands.register("endWalk") { [weak self] in self?.endWalk() }
+        DebugCommands.register("endWalk") { [weak self] in self?.askToEndWalk() }
+        DebugCommands.register("endWalk.confirm") { [weak self] in
+            if self?.confirmingEnd == true { self?.confirmingEnd = false; self?.endWalk() }
+        }
+        DebugCommands.register("endWalk.cancel") { [weak self] in self?.confirmingEnd = false }
         #endif
     }
 
@@ -112,7 +128,7 @@ final class WatchWalkModel {
             switch screen {
             case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning:
                 show(.hotspotWarning(warning), thenReturnAfter: 15)
-            case .moveAway, .pickTrigger, .nextStep, .home:
+            case .moveAway, .pickTrigger, .nextStep, .home, .ending, .walkSaved:
                 break
             }
         }
@@ -131,8 +147,8 @@ final class WatchWalkModel {
             switch screen {
             case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning, .nextStep, .moveAway:
                 screen = .home   // (the arrow screen too: once home, there's nowhere left to go)
-            case .pickTrigger, .home:
-                break            // finish picking first; "You're home" shows on the next update
+            case .pickTrigger, .home, .ending, .walkSaved:
+                break           // finish picking first; "You're home" shows on the next update
             }
         }
         if !state.atHome, screen == .home { screen = .walk }
@@ -149,10 +165,21 @@ final class WatchWalkModel {
         }
 
         if !state.isActive {
+            confirmingEnd = false
             switch screen {
-            case .hotspotWarning, .nextStep, .home: screen = .walk
+            case .hotspotWarning, .nextStep, .home, .ending: screen = .walk
             default: break
             }
+            // The walk was saved (ended here, or with the phone's End walk a moment ago):
+            // show "Walk saved" once, then "Start a walk on your phone".
+            if let saved = state.saved, !shownSaved.contains(saved.startTime),
+               saved.startTime == endingWalk || Date.now.timeIntervalSince(saved.endTime) < 60 {
+                shownSaved.insert(saved.startTime)
+                endingWalk = nil
+                if screen != .ending { WKInterfaceDevice.current().play(.success) }
+                show(.walkSaved(saved), thenReturnAfter: 6)
+            }
+            if screen == .ending { screen = .walk }
         }
     }
 
@@ -210,13 +237,33 @@ final class WatchWalkModel {
         screen = .moveAway(reactionID: reactionID)   // the arrow now follows the chosen way
     }
 
-    // MARK: - You're home
+    // MARK: - End walk (walk screen, scrolled down, or "You're home")
 
+    /// Shows "End walk?" (End / Cancel), so it isn't ended by accident.
+    func askToEndWalk() {
+        guard walk.isActive, screen == .walk || screen == .home else { return }
+        confirmingEnd = true
+    }
+
+    /// "End" was tapped: ask the phone to end and save the walk, like its own End walk button.
     func endWalk() {
-        guard screen == .home else { return }
+        guard walk.isActive, let start = walk.startTime else { return }
         WKInterfaceDevice.current().play(.success)
-        connectivity.send(.endWalk(id: UUID()))
-        screen = .walk
+        endingWalk = start
+        nextStepDeadline = nil
+        connectivity.send(.endWalk(id: UUID(), walkStart: start))
+        screen = .ending   // until the phone says it's saved
+    }
+
+    /// "Back" on "Ending walk…" when the phone hasn't answered (out of reach).
+    /// The request stays in the outbox and still ends the walk once the phone gets it.
+    func stopWaitingForEnd() {
+        if screen == .ending { screen = .walk }
+    }
+
+    /// "Done" on "Walk saved".
+    func doneWithSummary() {
+        if case .walkSaved = screen { screen = .walk }
     }
 
     func notHomeYet() {

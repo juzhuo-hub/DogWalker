@@ -72,6 +72,38 @@ nonisolated struct Guidance: Equatable, Sendable {
     }
 }
 
+/// Phone → watch: the walk that just ended and was saved, for the watch's "Walk saved" screen.
+nonisolated struct WalkSaved: Equatable, Sendable {
+    var startTime: Date
+    var endTime: Date
+    var miles: Double
+    var reactions: Int     // "Reacted" taps
+    var closeCalls: Int
+
+    var minutes: Int { max(0, Int((endTime.timeIntervalSince(startTime) / 60).rounded())) }
+
+    var dictionary: [String: Any] {
+        ["start": startTime.timeIntervalSince1970, "end": endTime.timeIntervalSince1970,
+         "miles": miles, "reactions": reactions, "closeCalls": closeCalls]
+    }
+
+    init(startTime: Date, endTime: Date, miles: Double, reactions: Int, closeCalls: Int) {
+        self.startTime = startTime
+        self.endTime = endTime
+        self.miles = miles
+        self.reactions = reactions
+        self.closeCalls = closeCalls
+    }
+
+    init?(dictionary: [String: Any]?) {
+        guard let dictionary, let start = dictionary["start"] as? Double, let end = dictionary["end"] as? Double
+        else { return nil }
+        self.init(startTime: Date(timeIntervalSince1970: start), endTime: Date(timeIntervalSince1970: end),
+                  miles: dictionary["miles"] as? Double ?? 0, reactions: dictionary["reactions"] as? Int ?? 0,
+                  closeCalls: dictionary["closeCalls"] as? Int ?? 0)
+    }
+}
+
 /// What the walker picked after a reaction, once the moment passed.
 nonisolated enum NextStep: String, Sendable {
     case keepWalking   // rejoin the rest of the planned route, avoiding the reaction spot
@@ -96,6 +128,8 @@ nonisolated struct WalkState: Equatable, Sendable {
     var atHome = false
     /// The trigger picker's choices: the four standard ones plus any added in setup.
     var triggers: [String] = []
+    /// After a walk ends: what was saved (time, distance, reactions), for the watch's "Walk saved" screen.
+    var saved: WalkSaved? = nil
 
     static let inactive = WalkState(isActive: false, startTime: nil, dogName: "Luna")
 
@@ -116,12 +150,14 @@ nonisolated struct WalkState: Equatable, Sendable {
         if let decidedReaction { dict["decided"] = decidedReaction }
         if atHome { dict["atHome"] = true }
         if !triggers.isEmpty { dict["triggers"] = triggers }
+        if let saved { dict["saved"] = saved.dictionary }
         return dict
     }
 
     init(isActive: Bool, startTime: Date?, dogName: String,
          warning: HotspotWarning? = nil, guidance: Guidance? = nil,
-         decidedReaction: String? = nil, atHome: Bool = false, triggers: [String] = []) {
+         decidedReaction: String? = nil, atHome: Bool = false, triggers: [String] = [],
+         saved: WalkSaved? = nil) {
         self.isActive = isActive
         self.startTime = startTime
         self.dogName = dogName
@@ -130,6 +166,7 @@ nonisolated struct WalkState: Equatable, Sendable {
         self.decidedReaction = decidedReaction
         self.atHome = atHome
         self.triggers = triggers
+        self.saved = saved
     }
 
     init?(dictionary: [String: Any]) {
@@ -143,6 +180,7 @@ nonisolated struct WalkState: Equatable, Sendable {
         self.decidedReaction = dictionary["decided"] as? String
         self.atHome = dictionary["atHome"] as? Bool ?? false
         self.triggers = dictionary["triggers"] as? [String] ?? []
+        self.saved = WalkSaved(dictionary: dictionary["saved"] as? [String: Any])
     }
 }
 
@@ -157,8 +195,10 @@ nonisolated enum WatchEvent: Sendable {
     case askingNextStep(reactionID: UUID)
     /// The answer to "Keep walking or Head home?".
     case nextStep(reactionID: UUID, step: NextStep)
-    /// "End walk" on the watch's "You're home" screen. `id` keeps it from ending twice.
-    case endWalk(id: UUID)
+    /// "End walk" on the watch (below the walk buttons, or on "You're home").
+    /// `walkStart` says which walk to end, so a late message can't end a newer walk.
+    /// `id` keeps it from ending twice.
+    case endWalk(id: UUID, walkStart: Date?)
 
     var dictionary: [String: Any] {
         switch self {
@@ -170,8 +210,10 @@ nonisolated enum WatchEvent: Sendable {
             return ["type": "askingNextStep", "id": reactionID.uuidString]
         case let .nextStep(reactionID, step):
             return ["type": "nextStep", "id": reactionID.uuidString, "step": step.rawValue]
-        case let .endWalk(id):
-            return ["type": "endWalk", "id": id.uuidString]
+        case let .endWalk(id, walkStart):
+            var dict: [String: Any] = ["type": "endWalk", "id": id.uuidString]
+            if let walkStart { dict["start"] = walkStart.timeIntervalSince1970 }
+            return dict
         }
     }
 
@@ -182,7 +224,7 @@ nonisolated enum WatchEvent: Sendable {
         case let .trigger(id, _): return "trigger-\(id.uuidString)"
         case let .askingNextStep(id): return "asking-\(id.uuidString)"
         case let .nextStep(id, _): return "nextStep-\(id.uuidString)"
-        case let .endWalk(id): return "endWalk-\(id.uuidString)"
+        case let .endWalk(id, _): return "endWalk-\(id.uuidString)"
         }
     }
 
@@ -202,7 +244,7 @@ nonisolated enum WatchEvent: Sendable {
             guard let step = (dictionary["step"] as? String).flatMap(NextStep.init(rawValue:)) else { return nil }
             self = .nextStep(reactionID: id, step: step)
         case "endWalk":
-            self = .endWalk(id: id)
+            self = .endWalk(id: id, walkStart: (dictionary["start"] as? Double).map(Date.init(timeIntervalSince1970:)))
         default:
             return nil
         }

@@ -9,8 +9,9 @@
 //  "Reacted", amber "Close call"), "Move away from trigger" with a big arrow
 //  for the next turn of the calmer way home ("Turn right on 43rd St", "in 80 ft"),
 //  "Keep walking or Head home?" (right after Reacted), "What triggered Luna?", "Trigger saved",
-//  "You're home" (with End walk), the close-call confirmation, and the
-//  "Hotspot ahead" warning.
+//  "You're home" (with End walk), the close-call confirmation, the
+//  "Hotspot ahead" warning, and End walk (scroll down on the walk screen;
+//  asks "End walk?" first) → "Ending walk…" → "Walk saved".
 //
 
 import SwiftUI
@@ -37,6 +38,7 @@ struct WatchRootView: View {
     @Environment(WatchWalkModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         NavigationStack {
             content
                 .toolbar {
@@ -52,6 +54,13 @@ struct WatchRootView: View {
                 }
         }
         .animation(.easeInOut(duration: 0.2), value: model.screen)
+        // Asked before ending, so a bump while holding the leash doesn't end the walk.
+        .alert("End walk?", isPresented: $model.confirmingEnd) {
+            Button("End", role: .destructive) { model.endWalk() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The walk is saved on your iPhone.")
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -73,6 +82,10 @@ struct WatchRootView: View {
             NextStepView(reactionID: id)
         case .home:
             ArrivedHomeView()
+        case .ending:
+            EndingWalkView()
+        case .walkSaved(let saved):
+            WalkSavedView(saved: saved)
         }
     }
 }
@@ -103,6 +116,33 @@ struct WalkButtonsView: View {
     @Environment(WatchWalkModel.self) private var model
 
     var body: some View {
+        // The buttons fill the screen exactly as before; End walk is only
+        // reached by scrolling down (or turning the Digital Crown).
+        ScrollView {
+            VStack(spacing: 14) {
+                buttons
+                    .containerRelativeFrame(.vertical)
+                endWalkButton
+                    .padding(.bottom, 6)
+            }
+        }
+        .scrollIndicators(.hidden)
+    }
+
+    private var endWalkButton: some View {
+        Button(action: model.askToEndWalk) {
+            Label("End walk", systemImage: "stop.fill")
+                .font(.headline)
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Capsule().fill(Color.dwWatchGray))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+    }
+
+    private var buttons: some View {
         VStack(spacing: 6) {
             // After a reaction, the next turn home stays in view above the buttons.
             if let guidance = model.walk.guidance {
@@ -396,7 +436,7 @@ struct ArrivedHomeView: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 4)
-            Button(action: model.endWalk) {
+            Button(action: model.askToEndWalk) {
                 Text("End walk")
                     .font(.headline)
                     .foregroundStyle(.white)
@@ -415,6 +455,85 @@ struct ArrivedHomeView: View {
             RadialGradient(colors: [Color.dwTeal.opacity(0.45), .clear], center: .top, startRadius: 0, endRadius: 140)
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
+        }
+    }
+}
+
+// MARK: - Ending the walk
+
+struct EndingWalkView: View {
+    @Environment(WatchWalkModel.self) private var model
+    @State private var shownAt = Date.now
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            // After 8 s with no answer the phone is probably out of reach.
+            let waiting = context.date.timeIntervalSince(shownAt) > 8
+            VStack(spacing: 8) {
+                ProgressView()
+                Text("Ending walk…")
+                    .font(.system(.title3, weight: .bold))
+                Text(waiting ? "Waiting for your iPhone. The walk ends once it’s back in reach."
+                             : "Saving on your iPhone")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                if waiting {
+                    Button("Back", action: model.stopWaitingForEnd)
+                        .buttonStyle(.plain)
+                        .font(.footnote)
+                        .foregroundStyle(Color.dwTealBright)
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+}
+
+struct WalkSavedView: View {
+    @Environment(WatchWalkModel.self) private var model
+    let saved: WalkSaved
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "checkmark")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(Color.dwTealBright)
+            Text("Walk saved")
+                .font(.system(.title3, weight: .bold))
+            HStack(spacing: 10) {
+                stat("\(saved.minutes)", unit: "min")
+                stat(String(format: "%.1f", saved.miles), unit: "mi")   // same rounding as Walk complete
+            }
+            Text("\(saved.reactions) reaction\(saved.reactions == 1 ? "" : "s")"
+                 + (saved.closeCalls > 0 ? " · \(saved.closeCalls) close call\(saved.closeCalls == 1 ? "" : "s")" : ""))
+                .font(.footnote)
+                .foregroundStyle(saved.reactions > 0 ? Color.dwReacted : .secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button(action: model.doneWithSummary) {
+                Text("Done")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(Color.dwTeal))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    private func stat(_ value: String, unit: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(value)
+                .font(.system(.title2, design: .rounded, weight: .bold))
+                .monospacedDigit()
+            Text(unit)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 }
