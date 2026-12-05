@@ -22,6 +22,7 @@ import MapKit
 struct HomeView: View {
     @Environment(WalkController.self) private var walkController
     @Environment(RouteSuggester.self) private var suggester
+    @Query(sort: \SavedWalkRoute.savedAt, order: .reverse) private var bookmarks: [SavedWalkRoute]
     @Query private var profiles: [DogProfile]
     @Query private var walks: [Walk]
     @Query private var reactions: [Reaction]
@@ -32,35 +33,65 @@ struct HomeView: View {
 
     @State private var showingAlternatives = false
 
+    @State private var showingSavedRoutes = false
+
+    @State private var location = StartingLocation()
+    @AppStorage(DemoWalker.enabledKey) private var demo = false
+    @Environment(\.scenePhase) private var phase
+    @State private var planning = false
+    @State private var savedChoice: SampleData.RoutePlan?
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: geometry.size.height < 600 ? 6 : 12) {
                 header
-                Text("WEST PHILADELPHIA")
-                    .font(DWFont.eyebrow)
-                    .foregroundStyle(Color.dwTextSecondary)
                 if let suggestion = suggester.chosen {
                     SuggestedWalkCard(suggestion: suggestion, hotspots: activeHotspots,
-                                      title: suggester.isBestChosen ? "Today's suggested walk" : "Your pick for today",
+                                      title: location.coordinate == nil ? "Saved route preview" :
+                                        (suggester.isBestChosen ? "Today's suggested walk" : "Your pick for today"),
                                       onShowAlternatives: { showingAlternatives = true })
+                } else {
+                    if let center = location.coordinate {
+                        Map(initialPosition: .region(MKCoordinateRegion(center: center.clCoordinate,
+                            latitudinalMeters: 1200, longitudinalMeters: 1200))) {
+                            Marker("Current location", coordinate: center.clCoordinate)
+                        }
+                        .id(center)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    if suggester.isFinding { ProgressView("Finding nearby walks…") }
                 }
                 statsRow
-                Button("Start walk") {
-                    // RootView then shows the Walk screen.
-                    walkController.start(route: suggester.chosen?.plan ?? SampleData.clarkParkLoop)
-                }
-                .buttonStyle(.dwPrimary)
-                savedRoutes
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+            .frame(maxHeight: .infinity)
         }
-        .dwScrollAnchor()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 2) {
+                Button("Start walk") { savedChoice = nil; planning = true }.buttonStyle(.dwPrimary)
+                Button { savedChoice = nil; showingSavedRoutes = true } label: {
+                    Label("Saved routes", systemImage: "bookmark")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }.buttonStyle(.plain).foregroundStyle(Color.dwTeal)
+            }
+            .padding(.horizontal, 20)
+            .background(Color.dwOffWhite)
+        }
+        .navigationDestination(isPresented: $planning) {
+            WalkPlanner(location: location, hotspots: activeHotspots, initialLoop: savedChoice ?? suggester.chosen?.plan)
+        }
+        .task(id: demo) { location.refresh(demo: demo) }
+        .onChange(of: phase) { _, newPhase in
+            if newPhase == .active && !planning { location.refresh(demo: demo) }
+        }
+        .onChange(of: location.coordinate) { _, origin in suggester.refresh(origin: origin) }
         .dwStatusBarBackground()
         .background(Color.dwOffWhite)
         .toolbar(.hidden, for: .navigationBar)
         // Recalculate whenever hotspots, counted reactions or her triggers change.
         .task(id: RouteSuggester.fingerprint(hotspots: hotspots, reactions: reactions, profiles: profiles)) {
-            suggester.refresh()
+            suggester.refresh(origin: location.coordinate)
         }
         #if DEBUG
         .onAppear {
@@ -68,6 +99,20 @@ struct HomeView: View {
             DebugCommands.register("home.alternatives") { showingAlternatives = true }
         }
         #endif
+        .sheet(isPresented: $showingSavedRoutes, onDismiss: {
+            if savedChoice != nil { planning = true }
+        }) {
+            NavigationStack {
+                ScrollView { savedRoutes.padding(20) }
+                    .navigationTitle("Saved routes")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { showingSavedRoutes = false }
+                        }
+                    }
+            }
+        }
         .sheet(isPresented: $showingAlternatives) {
             AlternativesSheet(hotspots: activeHotspots)
                 .presentationDetents([.medium, .large])
@@ -88,12 +133,15 @@ struct HomeView: View {
                     .font(DWFont.largeTitle)
                     .foregroundStyle(Color.dwTextPrimary)
                     .fixedSize(horizontal: false, vertical: true)
+                Text(location.label.uppercased())
+                    .font(DWFont.eyebrow)
+                    .foregroundStyle(Color.dwTextSecondary)
             }
             Spacer(minLength: 12)
             VStack(spacing: 6) {
-                DogPhoto(size: 64)
+                DogPhoto(size: 78)
                 Text(dogName)
-                    .font(DWFont.headline)
+                    .font(.title3.bold())
                     .foregroundStyle(Color.dwTextPrimary)
             }
         }
@@ -112,15 +160,19 @@ struct HomeView: View {
 
     private var savedRoutes: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Saved routes")
-                .font(DWFont.headline)
-                .foregroundStyle(Color.dwTextPrimary)
-                .padding(.top, 8)
-            ForEach(SampleData.savedRoutes, id: \.name) { route in
-                SavedRouteRow(route: route, hotspots: activeHotspots) {
-                    walkController.start(route: route)
-                }
+            ForEach(bookmarks) { bookmark in
+                savedRouteRow(bookmark.plan)
             }
+            ForEach(SampleData.savedRoutes, id: \.name) { route in
+                savedRouteRow(route)
+            }
+        }
+    }
+
+    private func savedRouteRow(_ route: SampleData.RoutePlan) -> some View {
+        SavedRouteRow(route: route, hotspots: activeHotspots) {
+            savedChoice = route
+            showingSavedRoutes = false
         }
     }
 
@@ -179,7 +231,7 @@ struct SuggestedWalkCard: View {
 
             RouteMap(route: route.path, hotspots: hotspots)
                 .id(route.name)   // re-fit the map when the suggestion changes
-                .frame(height: 200)
+                .frame(minHeight: 0, maxHeight: 200)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
             VStack(alignment: .leading, spacing: 6) {
@@ -280,52 +332,55 @@ private struct AlternativeRow: View {
     let onChoose: () -> Void
 
     var body: some View {
-        Button(action: onChoose) {
-            HStack(alignment: .top, spacing: 14) {
-                RouteMap(route: suggestion.plan.path, hotspots: hotspots)
-                    .frame(width: 80, height: 80)
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Text(suggestion.plan.name)
-                            .font(DWFont.headline)
-                            .foregroundStyle(Color.dwTextPrimary)
-                            .lineLimit(2)
-                        if isBest {
-                            Text("BEST")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(Color(hex: 0x1E6F65))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.dwTealLight, in: Capsule())
+        HStack(alignment: .top, spacing: 14) {
+            RouteMap(route: suggestion.plan.path, hotspots: hotspots)
+                .frame(width: 80, height: 80)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            Button(action: onChoose) {
+                HStack(alignment: .top, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(suggestion.plan.name)
+                                .font(DWFont.headline)
+                                .foregroundStyle(Color.dwTextPrimary)
+                                .lineLimit(2)
+                            if isBest {
+                                Text("BEST")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(Color(hex: 0x1E6F65))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.dwTealLight, in: Capsule())
+                            }
                         }
+                        Text("\(suggestion.plan.miles, specifier: "%.1f") mi · about \(suggestion.plan.minutes) min")
+                            .font(DWFont.caption)
+                            .foregroundStyle(Color.dwTextSecondary)
+                        RouteReason(suggestion: suggestion)
+                            .font(DWFont.caption)
+                        HotspotChip(suggestion: suggestion)
                     }
-                    Text("\(suggestion.plan.miles, specifier: "%.1f") mi · about \(suggestion.plan.minutes) min")
-                        .font(DWFont.caption)
-                        .foregroundStyle(Color.dwTextSecondary)
-                    RouteReason(suggestion: suggestion)
-                        .font(DWFont.caption)
-                    HotspotChip(suggestion: suggestion)
+                    Spacer(minLength: 4)
+                    Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20))
+                        .foregroundStyle(isChosen ? Color.dwTeal : Color.dwTextSecondary.opacity(0.4))
                 }
-                Spacer(minLength: 4)
-                Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20))
-                    .foregroundStyle(isChosen ? Color.dwTeal : Color.dwTextSecondary.opacity(0.4))
+                .contentShape(Rectangle())
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 16)
-                    .fill(Color.dwCard)
-                    .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16)
-                    .stroke(isChosen ? Color.dwTeal : .clear, lineWidth: 1.5)
-            )
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isChosen ? .isSelected : [])
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 16)
+                .fill(Color.dwCard)
+                .shadow(color: .black.opacity(0.05), radius: 8, y: 2)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .stroke(isChosen ? Color.dwTeal : .clear, lineWidth: 1.5)
+        )
     }
 }
 
@@ -349,7 +404,6 @@ struct SavedRouteRow: View {
             RouteMap(route: route.path, hotspots: hotspots)
                 .frame(width: 64, height: 64)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                .allowsHitTesting(false)
             VStack(alignment: .leading, spacing: 6) {
                 Text(route.name)
                     .font(DWFont.headline)
@@ -384,13 +438,16 @@ struct SavedRouteRow: View {
 
 // MARK: - Map
 
-/// A calm, muted, non-interactive map: teal route line, orange hotspot circles.
+/// A calm, muted, zoomable map: teal route line, orange hotspot circles.
 struct RouteMap: View {
     let route: [Coordinate]
     let hotspots: [Hotspot]
 
+    var stops: [Coordinate] = []
+    var showsEndpoint = false
+
     var body: some View {
-        Map(initialPosition: .region(Self.region(fitting: route + hotspots.map(\.location))), interactionModes: []) {
+        Map(initialPosition: .region(Self.region(fitting: route.isEmpty ? hotspots.map(\.location) : route)), interactionModes: [.pan, .zoom]) {
             MapPolyline(coordinates: route.map(\.clCoordinate))
                 .stroke(Color.dwTeal, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
 
@@ -404,19 +461,23 @@ struct RouteMap: View {
                 .annotationTitles(.hidden)
             }
 
+            ForEach(Array(stops.enumerated()), id: \.offset) { index, stop in
+                Marker("Stop \(index + 1)", systemImage: "mappin", coordinate: stop.clCoordinate)
+                    .tint(Color.dwTeal)
+            }
+            if showsEndpoint, let end = route.last {
+                Marker("End", systemImage: "flag.fill", coordinate: end.clCoordinate)
+                    .tint(Color.dwTeal)
+            }
             ForEach(hotspots) { spot in
                 Annotation(spot.name, coordinate: spot.location.clCoordinate) {
-                    ZStack {
-                        Circle().fill(Color.dwOrange.opacity(0.25)).frame(width: 34, height: 34)
-                        Circle().fill(Color.dwOrange).frame(width: 10, height: 10)
-                    }
+                    HotspotPin(spot: spot)
                 }
                 .annotationTitles(.hidden)
             }
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .mapControls { }   // no compass or other buttons
-        .allowsHitTesting(false)
     }
 
     /// Fit the given points (route and hotspots), with a little breathing room.
