@@ -212,7 +212,7 @@ enum SampleData {
     // MARK: - Setup
 
     /// All the data types the app saves.
-    static let modelTypes: [any PersistentModel.Type] = [Walk.self, Reaction.self, Hotspot.self, DogProfile.self]
+    static let modelTypes: [any PersistentModel.Type] = [Walk.self, Reaction.self, Hotspot.self, DogProfile.self, SavedWalkRoute.self]
 
     /// Bump this when the sample data changes, so phones with the old version get the new one.
     /// (This replaces everything saved, so only bump it while all data is still sample data.)
