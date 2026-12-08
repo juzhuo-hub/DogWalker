@@ -34,7 +34,7 @@ struct RootView: View {
                     WalksListView()
                 case .insights:
                     NavigationStack {
-                        InsightsView(onFindRoute: { selectedTab = .home })
+                        InsightsView()
                     }
                 case .profile:
                     NavigationStack { ProfileView() }

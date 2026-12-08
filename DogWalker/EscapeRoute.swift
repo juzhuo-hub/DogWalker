@@ -58,6 +58,26 @@ struct EscapeRoute {
         self.maneuvers = maneuvers
     }
 
+    /// Planned routes supply a polyline without turn instructions. Sample either side
+    /// of each corner so closely spaced GPS vertices don't create duplicate cues.
+    init(plannedPath path: [Coordinate]) {
+        let line = EscapeRoute(path: path, maneuvers: [])
+        var turns: [Maneuver] = []
+        for along in line.cumulative where along >= 10 && along <= line.length - 10 {
+            let corner = Geo.point(atAlong: along, in: line)
+            let before = Geo.point(atAlong: along - 10, in: line)
+            let after = Geo.point(atAlong: along + 10, in: line)
+            let angle = Geo.signedTurn(from: Geo.bearing(from: before, to: corner),
+                                       to: Geo.bearing(from: corner, to: after))
+            guard abs(angle) >= 40 else { continue }
+            let cue = Geo.walkingCue(turn: angle, detail: "")
+            if let last = turns.last, last.symbol == cue.symbol, along - last.along < 16 { continue }
+            turns.append(Maneuver(along: along, symbol: cue.symbol, title: cue.title))
+        }
+        turns.append(Maneuver(along: line.length, symbol: "flag.checkered", title: "End of route"))
+        self.init(path: path, maneuvers: turns)
+    }
+
     // MARK: Following the route
 
     /// Where the walker is along the path (meters from the start) and how far off it they are.
@@ -76,9 +96,17 @@ struct EscapeRoute {
     /// The next turn for the watch, from how far along the path the walker is.
     func guidance(atAlong along: Double) -> Guidance {
         // A turn we're standing at still counts for a few meters, so "now" gets shown.
-        let next = maneuvers.first { $0.along > along - 5 } ?? maneuvers.last!
-        return Guidance(symbol: next.symbol, title: next.title,
-                        detail: Geo.distanceText(meters: next.along - along))
+        guard let index = maneuvers.firstIndex(where: { $0.along > along - 5 }) ?? maneuvers.indices.last else {
+            return Guidance(symbol: "arrow.up", title: "Follow the path", detail: "")
+        }
+        let next = maneuvers[index]
+        let distance = Geo.distanceText(meters: next.along - along)
+        if next.along - along > 22 {
+            return Guidance(symbol: "arrow.up", title: "Go straight", detail: "",
+                            nextStep: "\(next.title) \(distance)")
+        }
+        let following = maneuvers.indices.contains(index + 1) ? maneuvers[index + 1].title : nil
+        return Guidance(symbol: next.symbol, title: next.title, detail: distance, nextStep: following)
     }
 
     /// The rest of the path from `along` meters on (starting exactly there).
@@ -98,10 +126,12 @@ struct EscapeRoute {
         guard let away else {
             return Guidance(symbol: "arrow.uturn.down", title: "Calmly turn around", detail: "away from the reaction")
         }
-        let rotation = heading.map { Geo.signedTurn(from: $0, to: away) } ?? 0
-        return Guidance(symbol: "arrow.up", rotation: rotation, title: "Head \(Geo.compassName(away))",
-                        detail: distance > 15 ? "\(Geo.distanceText(meters: distance, prefix: "")) from the reaction"
-                                              : "away from the reaction")
+        guard let heading else {
+            return Guidance(symbol: "location", title: "Move away from the trigger", detail: "")
+        }
+        return Geo.walkingCue(turn: Geo.signedTurn(from: heading, to: away),
+                              detail: distance > 15 ? "\(Geo.distanceText(meters: distance, prefix: "")) from the reaction"
+                                                    : "away from the reaction")
     }
 }
 
@@ -310,7 +340,7 @@ enum EscapePlanner {
             if along < 1, incoming == nil {
                 // Don't know which way we were facing: say which way to head.
                 maneuvers.append(.init(along: 0, symbol: "arrow.up",
-                                       title: "Head \(Geo.compassName(outgoing))" + (street.map { " on \($0)" } ?? "")))
+                                       title: "Follow the path" + (street.map { " on \($0)" } ?? "")))
                 continue
             }
             guard let incoming else { continue }
@@ -380,6 +410,16 @@ enum Geo {
         if turn > 180 { turn -= 360 }
         if turn < -180 { turn += 360 }
         return turn
+    }
+
+    static func walkingCue(turn: Double, detail: String) -> Guidance {
+        switch abs(turn) {
+        case ..<30: return Guidance(symbol: "arrow.up", title: "Go straight", detail: detail)
+        case 150...: return Guidance(symbol: "arrow.uturn.down", title: "Turn around", detail: detail)
+        default:
+            return Guidance(symbol: turn > 0 ? "arrow.right" : "arrow.left",
+                            title: turn > 0 ? "Turn right" : "Turn left", detail: detail)
+        }
     }
 
     static func compassName(_ bearing: Double) -> String {

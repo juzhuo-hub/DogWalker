@@ -10,11 +10,15 @@
 //  for the next turn of the calmer way home ("Turn right on 43rd St", "in 80 ft"),
 //  "Keep walking or Head home?" (right after Reacted), "What triggered Luna?", "Trigger saved",
 //  "You're home" (with End walk), the close-call confirmation, the
-//  "Hotspot ahead" warning, and End walk (scroll down on the walk screen;
+//  "Hotspot ahead" warning, and End walk (top left on the walk screen;
 //  asks "End walk?" first) → "Ending walk…" → "Walk saved".
 //
 
 import SwiftUI
+
+private extension Font {
+    static let walkAction = Font.system(.body, design: .rounded, weight: .semibold)
+}
 
 // MARK: - Colors (same brand colors as the phone app)
 
@@ -41,19 +45,7 @@ struct WatchRootView: View {
         @Bindable var model = model
         NavigationStack {
             content
-                .toolbar {
-                    // Walk timer in the top corner, like the design's "12:34".
-                    if model.walk.isActive, let start = model.walk.startTime {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Text(start, style: .timer)
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .fixedSize()   // walks past 10 min showed "31…" without this
-                        }
-                    }
-                }
         }
-        .animation(.easeInOut(duration: 0.2), value: model.screen)
         // Asked before ending, so a bump while holding the leash doesn't end the walk.
         .alert("End walk?", isPresented: $model.confirmingEnd) {
             Button("End", role: .destructive) { model.endWalk() }
@@ -66,7 +58,28 @@ struct WatchRootView: View {
     @ViewBuilder private var content: some View {
         switch model.screen {
         case .walk:
-            if model.walk.isActive { WalkButtonsView() } else { IdleView() }
+            if model.walk.isActive {
+                @Bindable var model = model
+                TabView(selection: $model.page) {
+                    WalkButtonsView().tag(WatchWalkModel.Page.logging)
+                    DirectionsView().tag(WatchWalkModel.Page.directions)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .always))
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: model.askToEndWalk) {
+                            Text("End")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .glassEffect(.regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .offset(y: -7)
+                        .accessibilityLabel("End walk")
+                    }
+                }
+            } else { IdleView() }
         case .moveAway(let id):
             MoveAwayView(reactionID: id)
         case .pickTrigger(let id):
@@ -116,76 +129,34 @@ struct WalkButtonsView: View {
     @Environment(WatchWalkModel.self) private var model
 
     var body: some View {
-        // The buttons fill the screen exactly as before; End walk is only
-        // reached by scrolling down (or turning the Digital Crown).
-        ScrollView {
-            VStack(spacing: 14) {
-                buttons
-                    .containerRelativeFrame(.vertical)
-                endWalkButton
-                    .padding(.bottom, 6)
+        GeometryReader { geometry in
+            let diameter = min(geometry.size.width * 0.80, geometry.size.height - 29)
+            VStack(spacing: 10) {
+                Button(action: model.reacted) {
+                    Text("Reacted")
+                        .font(.system(.title3, design: .rounded, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: max(1, diameter), height: max(1, diameter))
+                        .background(Color.dwReacted.gradient, in: Circle())
+                        .glassEffect(.regular.tint(.dwReacted), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .handGestureShortcut(.primaryAction)
+                .accessibilityHint("Logs a reaction at this spot")
+
+                Button(action: model.closeCall) {
+                    Text("Close call")
+                        .font(.walkAction)
+                        .foregroundStyle(.white)
+                        .frame(minWidth: max(80, diameter * 0.94), minHeight: 26)
+                        .background(Color.dwCloseCall, in: Capsule())
+                }
+                .buttonStyle(.plain)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .offset(y: -1)
         }
-        .scrollIndicators(.hidden)
-    }
-
-    private var endWalkButton: some View {
-        Button(action: model.askToEndWalk) {
-            Label("End walk", systemImage: "stop.fill")
-                .font(.headline)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Capsule().fill(Color.dwWatchGray))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 4)
-    }
-
-    private var buttons: some View {
-        VStack(spacing: 6) {
-            // After a reaction, the next turn home stays in view above the buttons.
-            if let guidance = model.walk.guidance {
-                NextTurnStrip(guidance: guidance)
-            }
-            Button(action: model.reacted) {
-                // The square frame keeps the word inside the circle on every watch size.
-                Circle()
-                    .fill(Color.dwReacted)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        Text("Reacted")
-                            .font(.system(size: 26, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.45)
-                            .padding(.horizontal, 8)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .handGestureShortcut(.primaryAction)   // double-tap / pinch logs a reaction
-            .accessibilityHint("Logs a reaction at this spot")
-
-            Button(action: model.closeCall) {
-                Text("Close call")
-                    .font(.system(.headline, weight: .semibold))
-                    .foregroundStyle(.black)   // dark text reads better on amber
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(Color.dwCloseCall))
-            }
-            .buttonStyle(.plain)
-
-            // Hidden while the next-turn strip is showing, to keep Reacted big.
-            if model.walk.guidance == nil {
-                Text("Pinch to log")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 4)
     }
 }
 
@@ -196,80 +167,66 @@ struct MoveAwayView: View {
     let reactionID: UUID
 
     var body: some View {
-        VStack(spacing: 2) {
-            arrow
-                .frame(height: 50)
-            Text("MOVE AWAY FROM TRIGGER")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(Color.dwTealBright)
-                .padding(.top, 2)
-            Text(model.walk.guidance?.title ?? (model.escapeFinished ? "You're clear" : "Calmly turn away"))
-                .font(.system(.title3, weight: .bold))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .contentTransition(.opacity)
-            Text(model.walk.guidance?.detail ?? (model.escapeFinished ? "Tap when \(model.walk.dogName) is calm" : "Finding a calmer way…"))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-            Spacer(minLength: 4)
+        VStack(spacing: 8) {
+            VStack(spacing: 6) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 35, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.dwTealBright)
+                Text("Reaction logged").font(.headline)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Button {
                 model.momentPassed(reactionID)
             } label: {
-                Text("Moment Passed")
-                    .font(.headline)
-                    .foregroundStyle(.white)
+                Text("Moment passed")
+                    .font(.walkAction)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(Capsule().fill(Color.dwTeal))
+                    .padding(.vertical, 8)
+                    .background(Color.dwTeal, in: Capsule())
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 4)
-        // Soft teal glow behind the arrow, like the Figma watch screen.
-        .background(alignment: .top) {
-            RadialGradient(colors: [Color.dwTeal.opacity(0.45), .clear], center: .top, startRadius: 0, endRadius: 140)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
-        .animation(.easeInOut(duration: 0.3), value: model.walk.guidance)
-    }
-
-    private var arrow: some View {
-        Image(systemName: model.walk.guidance?.symbol ?? (model.escapeFinished ? "checkmark" : "arrow.uturn.down"))
-            .font(.system(size: 44, weight: .bold))
-            .foregroundStyle(Color.dwTealBright)
-            .rotationEffect(.degrees(model.walk.guidance?.rotation ?? 0))
-            .shadow(color: Color.dwTealBright.opacity(0.5), radius: 8)
-            .accessibilityHidden(true)
     }
 }
 
-/// Small "next turn" line on the walk screen while heading home after a reaction.
-struct NextTurnStrip: View {
-    let guidance: Guidance
+struct DirectionsView: View {
+    @Environment(WatchWalkModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: guidance.symbol)
-                .font(.system(size: 13, weight: .bold))
-                .rotationEffect(.degrees(guidance.rotation))
+        let waiting = model.requestedRoute.map { model.walk.decidedReaction != $0.uuidString } ?? false
+        let direction = waiting ? nil : model.walk.guidance
+        VStack(spacing: 3) {
+            Image(systemName: direction?.symbol ?? "location")
+                .font(.system(size: 32, weight: .bold))
+                .rotationEffect(.degrees(direction?.rotation ?? 0))
                 .foregroundStyle(Color.dwTealBright)
-            Text(guidance.title)
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 2)
-            Text(guidance.detail)
-                .font(.system(size: 11))
+            Text(direction?.title ?? "Getting directions…")
+                .font(.system(.title3, design: .rounded, weight: .bold))
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.78)
+            if let detail = direction?.detail, !detail.isEmpty { Text(detail).font(.footnote) }
+            if let next = direction?.nextStep {
+                Text("Next · \(next)")
+                    .font(.caption.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.78)
+            }
+            if let start = model.walk.startTime {
+                HStack(spacing: 3) {
+                    Image(systemName: "stopwatch")
+                    Text(start, style: .timer).monospacedDigit()
+                }
+                .fixedSize()
+                .font(.caption2)
                 .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Walk duration")
+                .accessibilityValue(Text(start, style: .timer))
+            }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(Color.dwTeal.opacity(0.25)))
+        .padding(.horizontal, 4)
     }
 }
 
@@ -344,7 +301,7 @@ struct TriggerPickerView: View {
                             model.pick(trigger, for: reactionID)
                         } label: {
                             Text(trigger)
-                                .font(.system(.body, weight: .semibold))
+                                .font(.walkAction)
                                 .foregroundStyle(.white)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
@@ -356,7 +313,7 @@ struct TriggerPickerView: View {
                 }
                 Button("Skip for now") { model.skipTrigger(reactionID) }
                     .buttonStyle(.plain)
-                    .font(.footnote)
+                    .font(.walkAction)
                     .foregroundStyle(Color.dwTealBright)
                     .padding(.top, 2)
             }
@@ -382,7 +339,7 @@ struct NextStepView: View {
                 model.choose(.keepWalking, for: reactionID)
             } label: {
                 Label("Keep walking", systemImage: "arrow.triangle.merge")
-                    .font(.system(.title3, weight: .bold))
+                    .font(.walkAction)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
@@ -394,7 +351,7 @@ struct NextStepView: View {
                 model.choose(.headHome, for: reactionID)
             } label: {
                 Label("Head home", systemImage: "house.fill")
-                    .font(.system(.title3, weight: .bold))
+                    .font(.walkAction)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
@@ -402,15 +359,6 @@ struct NextStepView: View {
                     .background(RoundedRectangle(cornerRadius: 18).fill(Color.dwWatchGray))
             }
             .buttonStyle(.plain)
-            // "Keep walking in 7 s"
-            if let deadline = model.nextStepDeadline {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text("Keep walking in \(max(0, Int(deadline.timeIntervalSince(context.date).rounded(.up)))) s")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
         }
         .padding(.horizontal, 4)
     }

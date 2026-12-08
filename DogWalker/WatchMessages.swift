@@ -52,23 +52,27 @@ nonisolated struct Guidance: Equatable, Sendable {
     var rotation: Double
     var title: String      // "Turn right on 43rd St"
     var detail: String     // "in 80 ft"
+    var nextStep: String?
 
     var dictionary: [String: Any] {
-        ["symbol": symbol, "rotation": rotation, "title": title, "detail": detail]
+        var fields: [String: Any] = ["symbol": symbol, "rotation": rotation, "title": title, "detail": detail]
+        fields["nextStep"] = nextStep
+        return fields
     }
 
-    init(symbol: String, rotation: Double = 0, title: String, detail: String) {
+    init(symbol: String, rotation: Double = 0, title: String, detail: String, nextStep: String? = nil) {
         self.symbol = symbol
         self.rotation = rotation
         self.title = title
         self.detail = detail
+        self.nextStep = nextStep
     }
 
     init?(dictionary: [String: Any]?) {
         guard let dictionary, let symbol = dictionary["symbol"] as? String,
               let title = dictionary["title"] as? String else { return nil }
         self.init(symbol: symbol, rotation: dictionary["rotation"] as? Double ?? 0, title: title,
-                  detail: dictionary["detail"] as? String ?? "")
+                  detail: dictionary["detail"] as? String ?? "", nextStep: dictionary["nextStep"] as? String)
     }
 }
 
