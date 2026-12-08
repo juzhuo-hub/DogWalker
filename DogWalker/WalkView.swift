@@ -31,16 +31,18 @@ struct WalkView: View {
     @Query private var hotspots: [Hotspot]
     @Query private var allReactions: [Reaction]
 
+    @State private var followsWalker = true
+
     private var dogName: String { profiles.first?.name ?? "your dog" }
 
     var body: some View {
         ZStack {
-            WalkMap(route: walkController.route.path,
+            WalkMap(followsWalker: $followsWalker, route: walkController.route.path,
                     plannedPath: walkController.plannedPath,
                     hotspots: HotspotRules.active(hotspots, reactions: allReactions),
-                    userLocation: walkController.currentLocation, reactions: walkController.reactions,
-                    escapePath: walkController.escape?.route?.path,
-                    reactionSpot: walkController.escape?.reaction)
+                    userLocation: walkController.currentLocation, facingDirection: walkController.facingDirection,
+                    reactions: walkController.reactions,
+                    escapePath: walkController.escape?.route?.path)
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
@@ -51,12 +53,29 @@ struct WalkView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer()
+                if !followsWalker {
+                    HStack {
+                        Spacer()
+                        Button {
+                            followsWalker = true
+                        } label: {
+                            Label("Recenter", systemImage: "location.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 44)
+                                .background(.regularMaterial, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Resumes the close-up map facing your direction")
+                    }
+                    .padding(.bottom, 8)
+                }
                 if walkController.arrivedHome {
                     ArrivedHomeCard(dogName: dogName, onEnd: walkController.end)
                         .transition(.opacity)
                 } else {
                     if walkController.askingNextStep != nil {
-                        NextStepCard(dogName: dogName, deadline: walkController.nextStepDeadline,
+                        NextStepCard(dogName: dogName, 
                                      guidance: walkController.escape?.guidance) { walkController.chooseNextStep($0) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let escape = walkController.escape {
@@ -288,7 +307,6 @@ struct EscapeCard: View {
 /// "move away" arrow while waiting.
 struct NextStepCard: View {
     let dogName: String
-    let deadline: Date?
     let guidance: Guidance?
     let onChoose: (NextStep) -> Void
 
@@ -300,19 +318,11 @@ struct NextStepCard: View {
                         .font(DWFont.eyebrow)
                         .foregroundStyle(Color(hex: 0xC2671E))
                     Spacer()
-                    if let deadline {
-                        TimelineView(.periodic(from: .now, by: 1)) { context in
-                            Text("Keep walking in \(max(0, Int(deadline.timeIntervalSince(context.date).rounded(.up)))) s")
-                                .font(DWFont.caption)
-                                .foregroundStyle(Color.dwTextSecondary)
-                                .monospacedDigit()
-                        }
-                    }
                 }
                 Text("Keep walking or head home?")
                     .font(DWFont.headline)
                     .foregroundStyle(Color.dwTextPrimary)
-                Text("Either way, you'll first move away from the trigger.")
+                Text("Choose how to continue your walk.")
                     .font(DWFont.caption)
                     .foregroundStyle(Color.dwTextSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -411,24 +421,24 @@ struct ReroutingLabel: View {
 /// Full-screen walk map: teal suggested route, orange hotspot circles, the phone's
 /// location (blue dot), and a dot for each reaction (bright orange) or close call (amber) on this walk.
 struct WalkMap: View {
+    @Binding var followsWalker: Bool
     let route: [Coordinate]
     /// The path still planned (differs from `route` after "Keep walking": the way back plus the rest).
     var plannedPath: [Coordinate]? = nil
     let hotspots: [Hotspot]
     let userLocation: Coordinate?
+    let facingDirection: Double?
     let reactions: [Reaction]
     /// The calmer way home after a reaction (drawn on top, with the planned route faded).
     var escapePath: [Coordinate]? = nil
-    /// Where the reaction happened (kept in view while rerouting).
-    var reactionSpot: Coordinate? = nil
-
     @State private var position: MapCameraPosition = .automatic
 
     private var isRerouted: Bool {
         guard let plannedPath, !plannedPath.isEmpty else { return false }
         return plannedPath != route
     }
-    @State private var size = CGSize(width: 402, height: 874)
+    @State private var mapHeading = 0.0
+    @State private var followsHeading = false
 
     var body: some View {
         Map(position: $position) {
@@ -451,10 +461,7 @@ struct WalkMap: View {
 
             ForEach(hotspots) { spot in
                 Annotation(spot.name, coordinate: spot.location.clCoordinate) {
-                    ZStack {
-                        Circle().fill(Color.dwOrange.opacity(0.25)).frame(width: 34, height: 34)
-                        Circle().fill(Color.dwOrange).frame(width: 10, height: 10)
-                    }
+                    HotspotPin(spot: spot)
                 }
                 .annotationTitles(.hidden)
             }
@@ -466,9 +473,11 @@ struct WalkMap: View {
                 Annotation("You", coordinate: userLocation.clCoordinate) {
                     ZStack {
                         Circle().fill(Color.blue.opacity(0.18)).frame(width: 40, height: 40)
-                        Circle().fill(Color.blue).frame(width: 14, height: 14)
-                            .overlay(Circle().stroke(.white, lineWidth: 3))
-                            .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                        Image(systemName: "location.north.fill")
+                            .font(.system(size: 25, weight: .bold))
+                            .foregroundStyle(.blue)
+                            .shadow(color: .white, radius: 1)
+                            .rotationEffect(.degrees((facingDirection ?? mapHeading) - mapHeading))
                     }
                     .allowsHitTesting(false)
                 }
@@ -493,57 +502,27 @@ struct WalkMap: View {
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .mapControls { }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .onAppear {
-            // Fit the route, with extra room at the top and bottom for the cards.
-            var region = RouteMap.region(fitting: route + hotspots.map(\.location))
-            region.span.latitudeDelta *= 2.0
-            region.span.longitudeDelta *= 1.1
-            region.center.latitude -= region.span.latitudeDelta * 0.12   // bottom cards are taller
-            position = .region(region)
+        .onMapCameraChange(frequency: .continuous) { context in
+            mapHeading = context.camera.heading
         }
-        .onChange(of: escapePath == nil) { _, ended in
-            // Rerouting finished (back on the route, or home): zoom back out to the walk.
-            guard ended else { return }
-            let points = (plannedPath ?? route) + [userLocation].compactMap { $0 }
-            withAnimation(.easeInOut(duration: 0.6)) {
-                position = .region(Self.regionShowingAll(points, mapSize: size))
-            }
+        .onChange(of: position.positionedByUser) { _, userMoved in
+            if userMoved { followsWalker = false }
         }
-        .onChange(of: escapePath?.count) { _, count in
-            // Show the whole calmer way home when it appears.
-            guard count != nil, let escapePath else { return }
-            let points = escapePath + [userLocation, reactionSpot].compactMap { $0 }
-            withAnimation(.easeInOut(duration: 0.6)) {
-                position = .region(Self.regionShowingAll(points, mapSize: size))
+        .onChange(of: userLocation, initial: true) { _, _ in updateFollowCamera() }
+        .onChange(of: facingDirection) { _, _ in updateFollowCamera() }
+        .onChange(of: followsWalker) { _, following in
+            if following {
+                followsHeading = true
+                updateFollowCamera(recenter: true)
             }
         }
     }
 
-    /// A region that shows every point in the open stretch of map between the top card
-    /// and the bottom cards (which cover roughly the top 22% and bottom 45% of the screen).
-    static func regionShowingAll(_ points: [Coordinate], mapSize: CGSize) -> MKCoordinateRegion {
-        let (topCovered, bottomCovered) = (0.22, 0.45)
-        let openHeight = 1 - topCovered - bottomCovered
-        let lats = points.map(\.latitude), lons = points.map(\.longitude)
-        let (minLat, maxLat) = (lats.min() ?? 0, lats.max() ?? 0)
-        let (minLon, maxLon) = (lons.min() ?? 0, lons.max() ?? 0)
-        let metersPerDegreeLon = 111_320 * cos((minLat + maxLat) / 2 * .pi / 180)
-        // Meters the points take up, plus a margin so the ends aren't on the edge.
-        let tall = max((maxLat - minLat) * 111_320, 80) * 1.25
-        let wide = max((maxLon - minLon) * metersPerDegreeLon, 80) * 1.25
-        // Height of the whole map (in meters) needed so the points fit in the open stretch,
-        // both up-down and side to side (at the map's shape).
-        let aspect = mapSize.width > 0 ? mapSize.height / mapSize.width : 2.17
-        let mapTall = max(tall / openHeight, wide / 0.9 * aspect)
-        let latSpan = mapTall / 111_320
-        // Center the points in the open stretch, which sits above the map's middle.
-        let openMiddle = topCovered + openHeight / 2   // from the top, 0...1
-        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2 - (0.5 - openMiddle) * latSpan,
-                                            longitude: (minLon + maxLon) / 2)
-        return MKCoordinateRegion(center: center,
-                                  span: MKCoordinateSpan(latitudeDelta: latSpan,
-                                                         longitudeDelta: mapTall / aspect / metersPerDegreeLon))
+    private func updateFollowCamera(recenter: Bool = false) {
+        guard followsWalker, recenter || !position.positionedByUser,
+              let center = userLocation ?? route.first else { return }
+        position = .camera(MapCamera(centerCoordinate: center.clCoordinate, distance: 320,
+                                     heading: followsHeading ? (facingDirection ?? mapHeading) : 0, pitch: 0))
     }
 
     /// Reactions within this many meters of each other share one map pin.
@@ -577,10 +556,23 @@ struct ReactionDot: View {
     var size: CGFloat = 18
 
     var body: some View {
-        Circle()
-            .fill(kind.color)
+        let reacted = kind == .reacted
+        let shape = reacted ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: size * 0.12))
+        let side = reacted ? size : size * 0.78
+        ZStack {
+            shape.fill(Color(hex: reacted ? 0xD94B41 : 0xF4CB32))
+                .overlay(shape.stroke(.white, lineWidth: max(1, size * 0.08)))
+                .frame(width: side, height: side)
+                .rotationEffect(.degrees(reacted ? 0 : 45))
+            if reacted {
+                Image(systemName: "exclamationmark")
+                    .font(.system(size: size * 0.6, weight: .heavy))
+                    .foregroundStyle(.white)
+            } else {
+                Circle().fill(.black.opacity(0.8)).frame(width: size * 0.24, height: size * 0.24)
+            }
+        }
             .frame(width: size, height: size)
-            .overlay(Circle().stroke(.white, lineWidth: size / 6))
             .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
     }
 }

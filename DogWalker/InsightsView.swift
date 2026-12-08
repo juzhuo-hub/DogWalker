@@ -23,9 +23,6 @@ struct InsightsView: View {
     @Query private var reactions: [Reaction]
     @Query private var hotspots: [Hotspot]
 
-    /// "Find a calmer route →" (goes to Home, where the suggested walk is).
-    let onFindRoute: () -> Void
-
     private var dogName: String { profiles.first?.name ?? "Your dog" }
     private var reacted: [Reaction] { reactions.filter { $0.kind == .reacted } }
 
@@ -36,12 +33,9 @@ struct InsightsView: View {
                     Text("\(dogName)'s patterns")
                         .font(DWFont.largeTitle)
                         .foregroundStyle(Color.dwTextPrimary)
-                    Button(action: onFindRoute) {
-                        Text("Find a calmer route \(Image(systemName: "arrow.right"))")
-                            .font(DWFont.headline)
-                            .foregroundStyle(Color.dwTeal)
-                    }
-                    .buttonStyle(.plain)
+                    Text("Find a calmer route")
+                        .font(DWFont.headline)
+                        .foregroundStyle(Color.dwTeal)
                 }
                 .padding(.bottom, 4)
 
@@ -286,20 +280,16 @@ private struct WhereCard: View {
         var region = RouteMap.region(fitting: rows.map(\.spot.location) + [SampleData.baltimoreAnd45th.coordinate])
         region.span.latitudeDelta = max(region.span.latitudeDelta * 1.6, 0.004)
         region.span.longitudeDelta = max(region.span.longitudeDelta * 1.3, 0.006)
-        return Map(initialPosition: .region(region), interactionModes: []) {
+        return Map(initialPosition: .region(region), interactionModes: [.pan, .zoom]) {
             ForEach(rows) { row in
                 Annotation(row.spot.name, coordinate: row.spot.location.clCoordinate) {
-                    ZStack {
-                        Circle().fill(Color.dwOrange.opacity(row.active ? 0.25 : 0.12)).frame(width: 40, height: 40)
-                        Circle().fill(row.active ? Color.dwOrange : Color.gray).frame(width: 11, height: 11)
-                    }
+                    HotspotPin(spot: row.spot, active: row.active)
                 }
                 .annotationTitles(.hidden)
             }
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .mapControls { }
-        .allowsHitTesting(false)
     }
 }
 

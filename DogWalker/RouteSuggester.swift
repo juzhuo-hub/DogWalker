@@ -106,21 +106,31 @@ final class RouteSuggester {
 
     init(context: ModelContext) {
         self.context = context
-        refresh()
     }
 
     // MARK: - Recalculating
 
     /// Re-scores the loops from the saved data (and makes the loops first if needed).
-    func refresh() {
+    @ObservationIgnored private var currentOrigin: Coordinate?
+
+    func refresh(origin: Coordinate?) {
+        currentOrigin = origin
+        guard let home = origin else {
+            candidatesKey = nil
+            candidates = []
+            rescore(gatherInputs())
+            isFinding = false
+            return
+        }
         let inputs = gatherInputs()
         // Loops are made for the usual length rounded to a quarter mile, so one walk
         // a bit longer or shorter than usual doesn't throw them away.
         let target = max(0.5, (inputs.usualMiles * 4).rounded() / 4)
-        let home = SampleData.home.coordinate
         let key = String(format: "%.5f,%.5f,%.2f", home.latitude, home.longitude, target)
         if candidatesKey != key {
             candidatesKey = key
+            lastAttempt = .distantPast
+            isFinding = false
             candidates = Self.loadCache(key: key) ?? []
         }
         if candidates.isEmpty, !isFinding, Date.now.timeIntervalSince(lastAttempt) > 60 {
@@ -195,7 +205,11 @@ final class RouteSuggester {
     private func rescore(_ inputs: Inputs) {
         let pool: [(plan: SampleData.RoutePlan, isSaved: Bool)]
         if candidates.isEmpty {
-            pool = Self.savedLoops.map { ($0, true) }
+            pool = Self.savedLoops.filter { plan in
+                guard let origin = currentOrigin else { return true }
+                guard let start = plan.path.first else { return false }
+                return Geo.meters(origin, start) < 800
+            }.map { ($0, true) }
         } else {
             pool = candidates.map { candidate in
                 let minutes = Int((candidate.path.lengthInMiles / 2.8 * 60 / 5).rounded()) * 5
@@ -293,8 +307,8 @@ final class RouteSuggester {
         Task { [weak self] in
             let loops = await Self.walkingLoops(home: home, targetMiles: targetMiles)
             guard let self else { return }
-            self.isFinding = false
             guard self.candidatesKey == key else { return }
+            self.isFinding = false
             if loops.isEmpty {
                 log.error("No walking directions for loops; using the saved loops")
             } else {
@@ -496,7 +510,7 @@ final class RouteSuggester {
         candidates = []
         candidatesKey = nil
         lastAttempt = .distantPast
-        refresh()
+        refresh(origin: currentOrigin)
     }
     #endif
 }

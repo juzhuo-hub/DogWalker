@@ -64,6 +64,10 @@ final class WalkController {
     private(set) var trail: [TrailPoint] = []
     /// Where the phone is right now (the blue dot), from the latest good reading.
     private(set) var currentLocation: Coordinate?
+    private var deviceHeading: Double?
+    private var travelCourse: Double?
+    var facingDirection: Double? { deviceHeading ?? travelCourse ?? heading }
+
     /// Reactions and close calls logged on this walk, newest last (drawn as dots on the map).
     private(set) var reactions: [Reaction] = []
 
@@ -104,10 +108,6 @@ final class WalkController {
     private(set) var plannedPath: [Coordinate] = []
     /// The reaction whose "Keep walking or Head home?" is being asked right now (phone card).
     private(set) var askingNextStep: UUID?
-    /// When the question picks Keep walking by itself (for the countdown).
-    private(set) var nextStepDeadline: Date?
-    /// Seconds to answer before Keep walking is picked.
-    static let choiceSeconds = 10.0
     /// True once the calmer way home reached home ("You're home").
     private(set) var arrivedHome = false
     /// The walk that just ended, summed up for the watch's "Walk saved" screen.
@@ -160,14 +160,17 @@ final class WalkController {
     @ObservationIgnored private var decidedReaction: UUID?
     /// After "Keep walking": the part of the planned route after the join point.
     @ObservationIgnored private var rejoinRemainder: [Coordinate] = []
-    /// Picks Keep walking when nobody answers in time.
-    @ObservationIgnored private var defaultChoice: Task<Void, Never>?
     /// What the watch was last told, so we only send when something changed.
     @ObservationIgnored private var lastSentState: WalkState?
 
     init(context: ModelContext, connectivity: PhoneConnectivity) {
         self.context = context
         self.connectivity = connectivity
+        tracker.onHeading = { [weak self] degrees in
+            guard let self, self.isActive else { return }
+            self.deviceHeading = degrees
+            self.sendStateToWatch()
+        }
         tracker.onUpdate = { [weak self] reading in
             guard self?.demo == nil else { return }   // demo walks ignore real GPS
             self?.addReading(reading)
@@ -197,6 +200,8 @@ final class WalkController {
         walk = newWalk
         lastSaved = nil
         distanceMeters = 0
+        deviceHeading = nil
+        travelCourse = nil
         trail = []
         reactions = []
         currentLocation = nil
@@ -209,13 +214,11 @@ final class WalkController {
         planning?.cancel()
         escape = nil
         plannedPath = route.path
-        progressRoute = EscapeRoute(path: route.path, maneuvers: [])
+        progressRoute = EscapeRoute(plannedPath: route.path)
         plannedAlong = 0
         lastReaction = nil
         decidedReaction = nil
         askingNextStep = nil
-        nextStepDeadline = nil
-        defaultChoice?.cancel()
         arrivedHome = false
         rejoinRemainder = []
         refreshAlerts()
@@ -223,6 +226,7 @@ final class WalkController {
             let walker = DemoWalker()
             walker.onUpdate = { [weak self] reading in self?.addReading(reading) }
             demo = walker
+            tracker.startHeading()
             walker.start(along: route.path, speedMultiplier: DemoWalker.speedMultiplier)
             log.info("Demo walk at \(DemoWalker.speedMultiplier)x")
         } else {
@@ -251,10 +255,8 @@ final class WalkController {
         self.walk = nil
         currentLocation = nil
         planning?.cancel()
-        defaultChoice?.cancel()
         escape = nil
         askingNextStep = nil
-        nextStepDeadline = nil
         arrivedHome = false
         hotspotWarning = nil
         watchWarning = nil
@@ -266,6 +268,22 @@ final class WalkController {
         finishedWalk = nil
     }
 
+    private var plannedGuidance: Guidance? {
+        guard progressRoute.length > 0 else { return nil }
+        let instruction = progressRoute.guidance(atAlong: plannedAlong)
+        if instruction.symbol == "arrow.up", let reference = heading ?? deviceHeading {
+            let here = Geo.point(atAlong: plannedAlong, in: progressRoute)
+            let ahead = Geo.point(atAlong: plannedAlong + 10, in: progressRoute)
+            var alignment = Geo.walkingCue(turn: Geo.signedTurn(from: reference, to: Geo.bearing(from: here, to: ahead)),
+                                           detail: "Now")
+            if alignment.symbol != "arrow.up" {
+                alignment.nextStep = instruction.nextStep
+                return alignment
+            }
+        }
+        return instruction
+    }
+
     /// Tells the watch the walk state, with the latest hotspot warning and next turn.
     /// Only sends when something changed (location readings come every second or two).
     private func sendStateToWatch() {
@@ -274,7 +292,7 @@ final class WalkController {
         }
         let state = WalkState(isActive: walk != nil, startTime: walk?.startTime, dogName: dogName,
                               warning: walk == nil ? nil : watchWarning,
-                              guidance: walk == nil ? nil : escape?.guidance,
+                              guidance: walk == nil ? nil : (escape == nil ? plannedGuidance : escape?.guidance),
                               decidedReaction: walk == nil ? nil : decidedReaction?.uuidString,
                               atHome: walk != nil && arrivedHome,
                               triggers: triggerChoices,
@@ -332,6 +350,7 @@ final class WalkController {
             log.info("Skipped reading: old cached location")
             return
         }
+        if let course = reading.course, course >= 0 { travelCourse = course }
         let point = TrailPoint(coordinate: reading.coordinate, time: reading.time)
 
         // The first reading after starting is often stale or rough, so it doesn't count.
@@ -470,18 +489,9 @@ final class WalkController {
         lastReaction = (reaction, placeName, reactionID)
         arrivedHome = false
         planning?.cancel()
-        escape = Escape(reaction: reaction, placeName: placeName, reactionID: reactionID)
-        escape?.guidance = EscapeRoute.fallbackGuidance(at: currentLocation ?? reaction, reaction: reaction, heading: heading)
-        demo?.hold()   // the demo walker stops to calm the dog until a way is picked and planned
-        askingNextStep = reactionID
-        nextStepDeadline = Date.now.addingTimeInterval(Self.choiceSeconds)
-        defaultChoice?.cancel()
-        defaultChoice = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.choiceSeconds))
-            guard let self, !Task.isCancelled, self.askingNextStep == reactionID else { return }
-            log.info("No answer in \(Int(Self.choiceSeconds)) s; keep walking")
-            self.chooseNextStep(.keepWalking, for: reactionID)
-        }
+        escape = nil
+        askingNextStep = nil
+        demo?.hold()
         sendStateToWatch()
     }
 
@@ -493,9 +503,9 @@ final class WalkController {
             return
         }
         let start = currentLocation ?? escape.reaction
-        let home = SampleData.home.coordinate
+        let home = self.route.path.first ?? start
         let hotspots = activeHotspots
-        let heading = self.heading
+        let heading = self.heading ?? deviceHeading
         lastPlanned = .now
         readingsOffRoute = 0
         planning?.cancel()
@@ -534,7 +544,7 @@ final class WalkController {
         guard var current = escape else { return }
         guard let route = current.route else {
             // Still planning, or no directions: point away from the reaction.
-            current.guidance = EscapeRoute.fallbackGuidance(at: location, reaction: current.reaction, heading: heading)
+            current.guidance = EscapeRoute.fallbackGuidance(at: location, reaction: current.reaction, heading: heading ?? deviceHeading)
             if current.directionsFailed, Geo.meters(current.reaction, location) > 200 {
                 log.info("Well away from the reaction; arrow done")
                 escape = nil
@@ -553,7 +563,7 @@ final class WalkController {
                 askingNextStep = nil
             case .rejoin:
                 log.info("Back on the planned route")
-                progressRoute = EscapeRoute(path: rejoinRemainder, maneuvers: [])
+                progressRoute = EscapeRoute(plannedPath: rejoinRemainder)
                 plannedAlong = 0
             }
             return
@@ -576,11 +586,10 @@ final class WalkController {
     func chooseNextStep(_ step: NextStep, for id: UUID? = nil) {
         guard walk != nil, !arrivedHome else { return }
         let reactionID = id ?? askingNextStep ?? escape?.reactionID ?? lastReaction?.id
+        if let id, id != lastReaction?.id { return }
         if let reactionID, reactionID == decidedReaction { return }   // already answered (or a re-sent message)
         decidedReaction = reactionID
         askingNextStep = nil
-        nextStepDeadline = nil
-        defaultChoice?.cancel()
         log.info("After the reaction: \(step.rawValue, privacy: .public)")
         switch step {
         case .keepWalking: keepWalking()
@@ -661,7 +670,7 @@ final class WalkController {
             return
         }
         let avoid = activeHotspots + [escape.reaction]
-        let heading = self.heading
+        let heading = self.heading ?? deviceHeading
         lastPlanned = .now
         readingsOffRoute = 0
         demo?.hold()
@@ -687,7 +696,7 @@ final class WalkController {
                 log.error("No directions back to the route; walking straight to it")
                 let remainder = self.progressRoute.path(after: joins[0].along)
                 self.escape = nil
-                self.progressRoute = EscapeRoute(path: [start] + remainder, maneuvers: [])
+                self.progressRoute = EscapeRoute(plannedPath: [start] + remainder)
                 self.plannedAlong = 0
                 self.plannedPath = [start] + remainder
                 self.demo?.follow([start] + remainder)
@@ -714,8 +723,8 @@ final class WalkController {
             logReaction(id: id, kind: kind, time: time)
         case let .trigger(id, triggerText):
             setTrigger(triggerText, forReaction: id)
-        case .askingNextStep:
-            break   // older watch builds; the phone now asks as soon as the reaction arrives
+        case .askingNextStep(let id):
+            if id == lastReaction?.id, id != decidedReaction { askingNextStep = id }
         case let .nextStep(id, step):
             chooseNextStep(step, for: id)
         case let .endWalk(_, walkStart):
@@ -822,8 +831,10 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         let coordinate: Coordinate
         let time: Date
         let accuracy: Double   // meters; negative means "no fix"
+        var course: Double? = nil
     }
 
+    var onHeading: ((Double) -> Void)?
     var onUpdate: ((Reading) -> Void)?
     private let manager = CLLocationManager()
 
@@ -847,7 +858,15 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
     private var lastReading = Date.distantPast
     private var watchdog: Task<Void, Never>?
 
+    func startHeading() {
+        if CLLocationManager.headingAvailable() {
+            manager.headingFilter = 4
+            manager.startUpdatingHeading()
+        }
+    }
+
     func start() {
+        startHeading()
         manager.requestWhenInUseAuthorization()   // asks the first time only
         manager.startUpdatingLocation()           // begins as soon as permission is given
         lastReading = .now
@@ -871,12 +890,19 @@ final class LocationTracker: NSObject, CLLocationManagerDelegate {
         watchdog?.cancel()
         watchdog = nil
         manager.stopUpdatingLocation()
+        manager.stopUpdatingHeading()
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
+        guard heading.headingAccuracy >= 0 else { return }
+        let direction = heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading
+        Task { @MainActor in self.onHeading?(direction) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let readings = locations.map {
             Reading(coordinate: Coordinate(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude),
-                    time: $0.timestamp, accuracy: $0.horizontalAccuracy)
+                    time: $0.timestamp, accuracy: $0.horizontalAccuracy, course: $0.course)
         }
         Task { @MainActor in
             self.lastReading = .now

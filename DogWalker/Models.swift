@@ -24,6 +24,25 @@ nonisolated struct Coordinate: Codable, Hashable {
     var clCoordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
 }
 
+@Model
+final class SavedWalkRoute {
+    var name: String
+    var minutes: Int
+    var path: [Coordinate]
+    var savedAt: Date
+
+    init(plan: SampleData.RoutePlan) {
+        name = plan.name
+        minutes = plan.minutes
+        path = plan.path
+        savedAt = .now
+    }
+
+    var plan: SampleData.RoutePlan {
+        .init(name: name, minutes: minutes, corners: [], streetPath: path)
+    }
+}
+
 /// Did the dog react, or almost react?
 nonisolated enum ReactionKind: String, Codable, CaseIterable {
     case reacted = "Reacted"

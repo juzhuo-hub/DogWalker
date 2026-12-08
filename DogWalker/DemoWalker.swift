@@ -85,6 +85,9 @@ final class DemoWalker {
 
     private func report() {
         guard !path.path.isEmpty else { return }
-        onUpdate?(.init(coordinate: Geo.point(atAlong: along, in: path), time: .now, accuracy: 5))
+        let here = Geo.point(atAlong: along, in: path)
+        let ahead = Geo.point(atAlong: min(path.length, along + 3), in: path)
+        let course = here == ahead ? nil : Geo.bearing(from: here, to: ahead)
+        onUpdate?(.init(coordinate: here, time: .now, accuracy: 5, course: course))
     }
 }

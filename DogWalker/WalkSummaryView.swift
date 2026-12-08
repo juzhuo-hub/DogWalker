@@ -24,6 +24,8 @@ import MapKit
 
 struct WalkSummaryView: View {
     @Environment(\.modelContext) private var context
+    @Query private var bookmarks: [SavedWalkRoute]
+    @State private var saveError = false
     @Query private var profiles: [DogProfile]
     @Query private var hotspots: [Hotspot]
     @Query private var allReactions: [Reaction]
@@ -54,7 +56,17 @@ struct WalkSummaryView: View {
                 ForEach(places) { place in
                     SpotChoiceCard(place: place, showsPlaceName: true,
                                    choice: Binding(get: { choices[place.id] ?? .justOnce },
-                                                   set: { choices[place.id] = $0 }))
+                                                   set: { choice in
+                                                       choices[place.id] = choice
+                                                       if !isNewWalk {
+                                                           HotspotRules.apply(choice, to: place, context: context)
+                                                           do {
+                                                               try context.save()
+                                                               let updated = try context.fetch(FetchDescriptor<Hotspot>())
+                                                               places = HotspotRules.places(on: walk, hotspots: updated)
+                                                           } catch { saveError = true }
+                                                       }
+                                                   }))
                 }
             }
             .padding(20)
@@ -63,7 +75,10 @@ struct WalkSummaryView: View {
         .dwStatusBarBackground()
         .background(Color.dwOffWhite)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button(isNewWalk ? "Save walk" : "Save changes", action: save)
+            let saved = !isNewWalk && (bookmarks.contains { $0.path == walk.route }
+                || SampleData.savedRoutes.contains { $0.path == walk.route })
+            Button(isNewWalk ? "Save walk" : (saved ? "Route saved" : "Save route"), action: save)
+                .disabled(!isNewWalk && (saved || walk.route.count < 2))
                 .buttonStyle(.dwPrimary)
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
@@ -71,6 +86,7 @@ struct WalkSummaryView: View {
                 .frame(maxWidth: .infinity)
                 .background(Color.dwOffWhite.shadow(.drop(color: .black.opacity(0.06), radius: 6, y: -2)))
         }
+        .alert("Couldn’t save. Please try again.", isPresented: $saveError) { Button("OK") {} }
         .toolbar(isNewWalk ? .hidden : .visible, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         #if DEBUG
@@ -90,6 +106,16 @@ struct WalkSummaryView: View {
     }
 
     private func save() {
+        if !isNewWalk {
+            guard walk.route.count >= 2, !bookmarks.contains(where: { $0.path == walk.route }),
+                  !SampleData.savedRoutes.contains(where: { $0.path == walk.route }) else { return }
+            let bookmark = SavedWalkRoute(plan: .init(name: walk.routeName, minutes: walk.durationMinutes,
+                                                      corners: [], streetPath: walk.route))
+            context.insert(bookmark)
+            do { try context.save() }
+            catch { context.delete(bookmark); saveError = true }
+            return
+        }
         for place in places {
             HotspotRules.apply(choices[place.id] ?? .justOnce, to: place, context: context)
         }
@@ -316,7 +342,7 @@ struct SpotChoiceCard: View {
 // MARK: - Map of one walk
 
 /// The walk's path (teal), where it started (white dot), active hotspots, and its
-/// reaction (bright orange) and close call (amber) dots. Not interactive.
+/// reaction (bright orange) and close call (amber) dots.
 struct WalkSummaryMap: View {
     let route: [Coordinate]
     let reactions: [Reaction]
@@ -325,13 +351,13 @@ struct WalkSummaryMap: View {
     var body: some View {
         let points = route + reactions.map(\.location)
         Map(initialPosition: .region(RouteMap.region(fitting: points.isEmpty ? hotspots.map(\.location) : points)),
-            interactionModes: []) {
+            interactionModes: [.pan, .zoom]) {
             MapPolyline(coordinates: route.map(\.clCoordinate))
                 .stroke(Color.dwTeal, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
 
             ForEach(hotspots) { spot in
                 Annotation(spot.name, coordinate: spot.location.clCoordinate) {
-                    Circle().fill(Color.dwOrange.opacity(0.22)).frame(width: 36, height: 36)
+                    HotspotPin(spot: spot)
                 }
                 .annotationTitles(.hidden)
             }
@@ -357,6 +383,5 @@ struct WalkSummaryMap: View {
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll, showsTraffic: false))
         .mapControls { }
-        .allowsHitTesting(false)
     }
 }
