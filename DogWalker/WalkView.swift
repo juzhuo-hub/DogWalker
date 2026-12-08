@@ -75,7 +75,7 @@ struct WalkView: View {
                         .transition(.opacity)
                 } else {
                     if walkController.askingNextStep != nil {
-                        NextStepCard(dogName: dogName, 
+                        NextStepCard(dogName: dogName, deadline: walkController.nextStepDeadline,
                                      guidance: walkController.escape?.guidance) { walkController.chooseNextStep($0) }
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else if let escape = walkController.escape {
@@ -307,6 +307,7 @@ struct EscapeCard: View {
 /// "move away" arrow while waiting.
 struct NextStepCard: View {
     let dogName: String
+    let deadline: Date?
     let guidance: Guidance?
     let onChoose: (NextStep) -> Void
 
@@ -318,11 +319,19 @@ struct NextStepCard: View {
                         .font(DWFont.eyebrow)
                         .foregroundStyle(Color(hex: 0xC2671E))
                     Spacer()
+                    if let deadline {
+                        TimelineView(.periodic(from: .now, by: 1)) { context in
+                            Text("Keep walking in \(max(0, Int(deadline.timeIntervalSince(context.date).rounded(.up)))) s")
+                                .font(DWFont.caption)
+                                .foregroundStyle(Color.dwTextSecondary)
+                                .monospacedDigit()
+                        }
+                    }
                 }
                 Text("Keep walking or head home?")
                     .font(DWFont.headline)
                     .foregroundStyle(Color.dwTextPrimary)
-                Text("Choose how to continue your walk.")
+                Text("Either way, you'll first move away from the trigger.")
                     .font(DWFont.caption)
                     .foregroundStyle(Color.dwTextSecondary)
                     .fixedSize(horizontal: false, vertical: true)

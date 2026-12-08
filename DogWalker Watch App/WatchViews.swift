@@ -5,10 +5,11 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  The watch screens, matching the Figma watch designs:
-//  idle ("Start a walk on your phone"), the walk screen (big bright-orange
-//  "Reacted", amber "Close call"), "Move away from trigger" with a big arrow
-//  for the next turn of the calmer way home ("Turn right on 43rd St", "in 80 ft"),
-//  "Keep walking or Head home?" (right after Reacted), "What triggered Luna?", "Trigger saved",
+//  idle ("Start a walk on your phone"), the walk screen (swipe between the big
+//  bright-orange "Reacted" / amber "Close call" page and the directions page,
+//  which shows the next turn, "Next · …", and Moment passed after a reaction),
+//  "Keep walking or Head home?" (right after Reacted, Keep walking after 10 s),
+//  "What triggered Luna?", "Trigger saved",
 //  "You're home" (with End walk), the close-call confirmation, the
 //  "Hotspot ahead" warning, and End walk (top left on the walk screen;
 //  asks "End walk?" first) → "Ending walk…" → "Walk saved".
@@ -80,8 +81,6 @@ struct WatchRootView: View {
                     }
                 }
             } else { IdleView() }
-        case .moveAway(let id):
-            MoveAwayView(reactionID: id)
         case .pickTrigger(let id):
             TriggerPickerView(reactionID: id)
         case .triggerSaved:
@@ -160,34 +159,7 @@ struct WalkButtonsView: View {
     }
 }
 
-// MARK: - After "Reacted": move away
-
-struct MoveAwayView: View {
-    @Environment(WatchWalkModel.self) private var model
-    let reactionID: UUID
-
-    var body: some View {
-        VStack(spacing: 8) {
-            VStack(spacing: 6) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 35, weight: .heavy, design: .rounded))
-                    .foregroundStyle(Color.dwTealBright)
-                Text("Reaction logged").font(.headline)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            Button {
-                model.momentPassed(reactionID)
-            } label: {
-                Text("Moment passed")
-                    .font(.walkAction)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(Color.dwTeal, in: Capsule())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-}
+// MARK: - Directions (second page of the walk screen)
 
 struct DirectionsView: View {
     @Environment(WatchWalkModel.self) private var model
@@ -212,6 +184,7 @@ struct DirectionsView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.78)
+                    .fixedSize(horizontal: false, vertical: true)   // keep both lines with Moment passed showing
             }
             if let start = model.walk.startTime {
                 HStack(spacing: 3) {
@@ -224,6 +197,22 @@ struct DirectionsView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Walk duration")
                 .accessibilityValue(Text(start, style: .timer))
+            }
+            if let reactionID = model.awaitingMomentPassed {
+                Button {
+                    model.momentPassed(reactionID)
+                } label: {
+                    Text("Moment passed")
+                        .font(.walkAction)
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 8)
+                        .background(Color.dwTeal, in: Capsule())
+                        .glassEffect(.regular.tint(.dwTeal).interactive(), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 4)
+                .accessibilityHint("Then pick what triggered \(model.walk.dogName)")
             }
         }
         .padding(.horizontal, 4)
@@ -359,6 +348,15 @@ struct NextStepView: View {
                     .background(RoundedRectangle(cornerRadius: 18).fill(Color.dwWatchGray))
             }
             .buttonStyle(.plain)
+            // "Keep walking in 7 s"
+            if let deadline = model.nextStepDeadline {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text("Keep walking in \(max(0, Int(deadline.timeIntervalSince(context.date).rounded(.up)))) s")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+            }
         }
         .padding(.horizontal, 4)
     }

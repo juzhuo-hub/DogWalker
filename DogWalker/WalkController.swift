@@ -108,6 +108,10 @@ final class WalkController {
     private(set) var plannedPath: [Coordinate] = []
     /// The reaction whose "Keep walking or Head home?" is being asked right now (phone card).
     private(set) var askingNextStep: UUID?
+    /// When the question picks Keep walking by itself (for the countdown).
+    private(set) var nextStepDeadline: Date?
+    /// Seconds to answer before Keep walking is picked.
+    static let choiceSeconds = 10.0
     /// True once the calmer way home reached home ("You're home").
     private(set) var arrivedHome = false
     /// The walk that just ended, summed up for the watch's "Walk saved" screen.
@@ -160,6 +164,8 @@ final class WalkController {
     @ObservationIgnored private var decidedReaction: UUID?
     /// After "Keep walking": the part of the planned route after the join point.
     @ObservationIgnored private var rejoinRemainder: [Coordinate] = []
+    /// Picks Keep walking when nobody answers in time.
+    @ObservationIgnored private var defaultChoice: Task<Void, Never>?
     /// What the watch was last told, so we only send when something changed.
     @ObservationIgnored private var lastSentState: WalkState?
 
@@ -219,6 +225,8 @@ final class WalkController {
         lastReaction = nil
         decidedReaction = nil
         askingNextStep = nil
+        nextStepDeadline = nil
+        defaultChoice?.cancel()
         arrivedHome = false
         rejoinRemainder = []
         refreshAlerts()
@@ -255,8 +263,10 @@ final class WalkController {
         self.walk = nil
         currentLocation = nil
         planning?.cancel()
+        defaultChoice?.cancel()
         escape = nil
         askingNextStep = nil
+        nextStepDeadline = nil
         arrivedHome = false
         hotspotWarning = nil
         watchWarning = nil
@@ -484,14 +494,25 @@ final class WalkController {
     }
 
     /// After a "Reacted": point away from the reaction right away, and ask "Keep walking or
-    /// Head home?". The chosen way is planned as soon as there's an answer (or after 10 s).
+    /// Head home?" (watch and phone). The chosen way is planned as soon as there's an answer
+    /// (or after 10 s, when Keep walking is picked).
     private func startEscape(from reaction: Coordinate, placeName: String, reactionID: UUID) {
         lastReaction = (reaction, placeName, reactionID)
         arrivedHome = false
         planning?.cancel()
-        escape = nil
-        askingNextStep = nil
-        demo?.hold()
+        escape = Escape(reaction: reaction, placeName: placeName, reactionID: reactionID)
+        escape?.guidance = EscapeRoute.fallbackGuidance(at: currentLocation ?? reaction, reaction: reaction,
+                                                        heading: heading ?? deviceHeading)
+        demo?.hold()   // the demo walker stops to calm the dog until a way is picked and planned
+        askingNextStep = reactionID
+        nextStepDeadline = Date.now.addingTimeInterval(Self.choiceSeconds)
+        defaultChoice?.cancel()
+        defaultChoice = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.choiceSeconds))
+            guard let self, !Task.isCancelled, self.askingNextStep == reactionID else { return }
+            log.info("No answer in \(Int(Self.choiceSeconds)) s; keep walking")
+            self.chooseNextStep(.keepWalking, for: reactionID)
+        }
         sendStateToWatch()
     }
 
@@ -590,6 +611,8 @@ final class WalkController {
         if let reactionID, reactionID == decidedReaction { return }   // already answered (or a re-sent message)
         decidedReaction = reactionID
         askingNextStep = nil
+        nextStepDeadline = nil
+        defaultChoice?.cancel()
         log.info("After the reaction: \(step.rawValue, privacy: .public)")
         switch step {
         case .keepWalking: keepWalking()
@@ -723,8 +746,8 @@ final class WalkController {
             logReaction(id: id, kind: kind, time: time)
         case let .trigger(id, triggerText):
             setTrigger(triggerText, forReaction: id)
-        case .askingNextStep(let id):
-            if id == lastReaction?.id, id != decidedReaction { askingNextStep = id }
+        case .askingNextStep:
+            break   // older watch builds; the phone asks as soon as the reaction arrives
         case let .nextStep(id, step):
             chooseNextStep(step, for: id)
         case let .endWalk(_, walkStart):

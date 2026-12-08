@@ -5,9 +5,10 @@
 //  Generated with Claude Code (Anthropic's AI coding assistant).
 //
 //  What the watch is showing and what happens when buttons are tapped:
-//    Walk screen → "Reacted" → Keep walking or Head home? (Keep walking after 10 s)
-//      → Move away (arrow along the chosen way) → Moment Passed
-//      → What triggered Luna? → Trigger saved → Walk screen (still on the chosen way)
+//    Walk screen → "Reacted" → Keep walking or Head home? (asked on the phone too;
+//      first answer wins; Keep walking after 10 s)
+//      → Directions page (away from the trigger, then the chosen way) with Moment passed
+//      → What triggered Luna? → Directions page (still on the chosen way)
 //    Walk screen → "Close call" → short confirmation → Walk screen
 //  Each tap vibrates the watch and is sent to the phone right away.
 //  The phone also tells us (inside the walk state):
@@ -15,7 +16,7 @@
 //    - the next turn of the calmer way home after "Reacted", shown as a big arrow,
 //    - that "Keep walking / Head home" was answered on the phone (stop asking),
 //    - "You're home": show it with an End walk button.
-//  End walk (scroll down below the walk buttons, or on "You're home") asks
+//  End walk ("End" at the top left of the walk screen, or on "You're home") asks
 //  "End walk?" first, then ends the walk on the phone exactly like the phone's
 //  End walk button. The watch shows "Ending walk…" until the phone confirms,
 //  then "Walk saved" (time, distance, reactions), then "Start a walk on your phone".
@@ -30,7 +31,6 @@ final class WatchWalkModel {
 
     enum Screen: Equatable {
         case walk
-        case moveAway(reactionID: UUID)
         case pickTrigger(reactionID: UUID)
         case triggerSaved
         case closeCallLogged
@@ -48,6 +48,12 @@ final class WatchWalkModel {
     enum Page { case logging, directions }
     var page: Page = .logging
     private(set) var requestedRoute: UUID?
+    /// The reaction whose directions are showing and still waits for "Moment passed".
+    private(set) var awaitingMomentPassed: UUID?
+    /// Seconds to pick Keep walking / Head home before Keep walking is picked.
+    static let choiceSeconds = 10.0
+    /// When "Keep walking or Head home?" picks Keep walking by itself.
+    private(set) var nextStepDeadline: Date?
 
     private(set) var walk = WalkState.inactive
     var screen: Screen = .walk
@@ -87,7 +93,7 @@ final class WatchWalkModel {
         DebugCommands.register("reacted") { [weak self] in self?.reacted() }
         DebugCommands.register("closeCall") { [weak self] in self?.closeCall() }
         DebugCommands.register("momentPassed") { [weak self] in
-            if let self, case .moveAway(let id) = self.screen { self.momentPassed(id) }
+            if let self, let id = self.awaitingMomentPassed { self.momentPassed(id) }
         }
         for trigger in Self.triggers + ["Skateboards"] {
             DebugCommands.register("pick." + trigger.replacingOccurrences(of: "/", with: "")) { [weak self] in
@@ -117,6 +123,8 @@ final class WatchWalkModel {
         if previous.startTime != state.startTime {
             page = .logging
             requestedRoute = nil
+            awaitingMomentPassed = nil
+            nextStepDeadline = nil
             screen = .walk
         }
         walk = state
@@ -129,15 +137,14 @@ final class WatchWalkModel {
             switch screen {
             case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning:
                 show(.hotspotWarning(warning), thenReturnAfter: 15)
-            case .moveAway, .pickTrigger, .nextStep, .home, .ending, .walkSaved:
+            case .pickTrigger, .nextStep, .home, .ending, .walkSaved:
                 break
             }
         }
 
-        // Answered on the phone (or by its 10-second default): stop asking, show the arrow.
+        // Answered on the phone (or by its 10-second default): stop asking, show the directions.
         if case .nextStep(let id) = screen, state.decidedReaction == id.uuidString {
-            requestedRoute = id
-            screen = .pickTrigger(reactionID: id)
+            showDirections(for: id)
         }
 
         // The calmer way home reached home.
@@ -147,7 +154,7 @@ final class WatchWalkModel {
         }
         if state.atHome, !homeDismissed {
             switch screen {
-            case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning, .nextStep, .moveAway:
+            case .walk, .triggerSaved, .closeCallLogged, .hotspotWarning, .nextStep:
                 screen = .home   // (the arrow screen too: once home, there's nowhere left to go)
             case .pickTrigger, .home, .ending, .walkSaved:
                 break           // finish picking first; "You're home" shows on the next update
@@ -190,9 +197,16 @@ final class WatchWalkModel {
     func reacted() {
         let id = UUID()
         requestedRoute = nil
-        screen = .moveAway(reactionID: id)
+        awaitingMomentPassed = nil
         WKInterfaceDevice.current().play(.notification)   // strong buzz
         connectivity.send(.reaction(id: id, kind: "Reacted", time: .now))
+        // Ask right away (the phone asks too); Keep walking if nothing is picked in time.
+        screen = .nextStep(reactionID: id)
+        nextStepDeadline = Date.now.addingTimeInterval(Self.choiceSeconds)
+        Task {
+            try? await Task.sleep(for: .seconds(Self.choiceSeconds))
+            if screen == .nextStep(reactionID: id) { choose(.keepWalking, for: id) }
+        }
     }
 
     func closeCall() {
@@ -203,9 +217,11 @@ final class WatchWalkModel {
 
     // MARK: - After "Reacted"
 
+    /// "Moment passed" on the directions page: ask what triggered the reaction.
     func momentPassed(_ reactionID: UUID) {
-        screen = .nextStep(reactionID: reactionID)
-        connectivity.send(.askingNextStep(reactionID: reactionID))
+        guard awaitingMomentPassed == reactionID else { return }
+        awaitingMomentPassed = nil
+        screen = .pickTrigger(reactionID: reactionID)
     }
 
     func pick(_ trigger: String, for reactionID: UUID) {
@@ -229,11 +245,20 @@ final class WatchWalkModel {
         guard screen == .nextStep(reactionID: reactionID) else { return }
         WKInterfaceDevice.current().play(.click)
         connectivity.send(.nextStep(reactionID: reactionID, step: step))
-        requestedRoute = reactionID
-        screen = .pickTrigger(reactionID: reactionID)
+        showDirections(for: reactionID)
     }
 
-    // MARK: - End walk (walk screen, scrolled down, or "You're home")
+    /// The way was picked (here, on the phone, or by the 10-second default):
+    /// show the directions page, with Moment passed, while the phone plans the way.
+    private func showDirections(for reactionID: UUID) {
+        nextStepDeadline = nil
+        requestedRoute = reactionID
+        awaitingMomentPassed = reactionID
+        page = .directions
+        screen = walk.atHome ? .home : .walk
+    }
+
+    // MARK: - End walk ("End" on the walk screen, or "You're home")
 
     /// Shows "End walk?" (End / Cancel), so it isn't ended by accident.
     func askToEndWalk() {
@@ -246,6 +271,8 @@ final class WatchWalkModel {
         guard walk.isActive, let start = walk.startTime else { return }
         WKInterfaceDevice.current().play(.success)
         endingWalk = start
+        nextStepDeadline = nil
+        awaitingMomentPassed = nil
         connectivity.send(.endWalk(id: UUID(), walkStart: start))
         screen = .ending   // until the phone says it's saved
     }
